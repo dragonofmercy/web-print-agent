@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 use crate::config::ConfigStore;
 
+/// A page can embed many sites, and each prompt is above all the windows.
+const MAX_PROMPTS: usize = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Decision {
     Approved,
@@ -53,6 +56,9 @@ impl Pairing {
             } else if self.store.is_origin_allowed(origin) {
                 return Decision::Approved;
             } else if state.refused_at.get(origin).is_some_and(|at| at.elapsed() < self.cooldown) {
+                return Decision::Refused;
+            } else if state.pending.len() >= MAX_PROMPTS {
+                // No cooldown: the user has not seen this site.
                 return Decision::Refused;
             } else {
                 state.pending.entry(origin.into()).or_default().clone()
@@ -250,6 +256,47 @@ mod tests {
         release.wait();
         assert_eq!(requests.map(|r| r.join().unwrap()), [Decision::Approved, Decision::Refused]);
         assert_eq!(f.store.load().allowed_origins, [A]);
+    }
+
+    #[test]
+    fn fourth_origin_is_refused_while_three_prompts_are_open() {
+        let (entered, entries) = mpsc::channel();
+        let (answer, answers) = mpsc::channel();
+        let answers = Mutex::new(answers);
+        let f = fixture(COOLDOWN, move |_| {
+            entered.send(()).unwrap();
+            answers.lock().unwrap().recv_timeout(DEADLINE).unwrap()
+        });
+        thread::scope(|scope| {
+            let requests = [A, B, "https://c.example.com"].map(|origin| {
+                let request = scope.spawn(|| f.pairing.request(origin));
+                entries.recv_timeout(DEADLINE).unwrap();
+                request
+            });
+            // Answers what a fourth prompt would wait for, so that a failure does not hang.
+            let fourth = scope.spawn(|| f.pairing.request("https://d.example.com"));
+            while !fourth.is_finished() && f.ui.calls() < 4 {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let prompts = f.ui.calls();
+            let joined = scope.spawn(|| f.pairing.request(A));
+            let start = Instant::now();
+            // The map and both requests hold the prompt of A.
+            while f.pairing.state().pending.get(A).map_or(0, Arc::strong_count) < 3 {
+                assert!(start.elapsed() < DEADLINE);
+                thread::sleep(Duration::from_millis(1));
+            }
+            for _ in 0..prompts {
+                answer.send(Decision::Approved).unwrap();
+            }
+            assert_eq!(fourth.join().unwrap(), Decision::Refused);
+            assert_eq!(joined.join().unwrap(), Decision::Approved);
+            assert_eq!(requests.map(|r| r.join().unwrap()), [Decision::Approved; 3]);
+        });
+        assert_eq!(f.ui.calls(), 3);
+        // No cooldown: the site can ask as soon as a prompt is answered.
+        answer.send(Decision::Approved).unwrap();
+        assert_eq!(f.pairing.request("https://d.example.com"), Decision::Approved);
     }
 
     #[test]
