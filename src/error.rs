@@ -1,5 +1,7 @@
+use serde::Serialize;
+
 /// Error reply to a JSON-RPC request.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RpcError {
     pub code: i32,
     pub message: String,

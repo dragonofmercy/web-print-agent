@@ -62,6 +62,11 @@ impl Pairing {
         *prompt.get_or_init(|| self.prompt(origin))
     }
 
+    /// Reads the store each time, so that removing a site takes effect at once.
+    pub fn is_allowed(&self, origin: &str) -> bool {
+        self.store.is_origin_allowed(origin)
+    }
+
     fn prompt(&self, origin: &str) -> Decision {
         let decision = catch_unwind(AssertUnwindSafe(|| self.ui.prompt(origin, self.timeout))).unwrap_or_else(|_| {
             tracing::error!("The pairing prompt for {origin} panicked, counted as a refusal");

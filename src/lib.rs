@@ -8,5 +8,7 @@ pub mod origin;
 pub mod pairing;
 pub mod paths;
 pub mod printers;
+pub mod rpc;
+pub mod server;
 pub mod strings;
 pub mod sumatra;
