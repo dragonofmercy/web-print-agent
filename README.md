@@ -13,15 +13,26 @@ Inspired by tools such as QZ Tray and Dymo Web Service, but limited to PDF print
 
 ## How it works
 
-```
-+------------------------------------+         +-----------------------------------+
-|  Web page (https://app.example.com)|         |  Windows desktop                  |
-|                                    |         |                                   |
-|  await pa.getLocalPrinters()       | <-----> |  PrintAgent.exe (system tray)     |
-|  await pa.print({ pdfBase64, ... })|  wss:// |    TLS WebSocket server           |
-|                                    |  127.   |    Authorization prompt           |
-|  printagent-client.js              |  0.0.1: |    SumatraPDF (silent printing)   |
-+------------------------------------+  8443+  +-----------------------------------+
+```mermaid
+flowchart LR
+    subgraph browser["Browser"]
+        page["Web page<br/>https://app.example.com"]
+        client["printagent-client.js"]
+        page -->|"getLocalPrinters(), print()"| client
+    end
+
+    subgraph desktop["Windows desktop"]
+        agent["PrintAgent.exe<br/>TLS WebSocket server"]
+        prompt{"Site allowed<br/>by the user?"}
+        sumatra["SumatraPDF<br/>silent printing"]
+        printer[("Printer")]
+        agent --> prompt
+        prompt -->|"yes"| sumatra
+        sumatra --> printer
+    end
+
+    client <-->|"wss://127.0.0.1:8443<br/>JSON-RPC"| agent
+    prompt -.->|"no: error -32000"| client
 ```
 
 1. The user installs the agent. At its first start it creates a certificate for `localhost` and asks Windows to trust it, so that browsers accept `wss://127.0.0.1`.
