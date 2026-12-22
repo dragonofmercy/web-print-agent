@@ -389,7 +389,7 @@ impl Panel {
 
         Dialog::new("about")
             .title("PrintAgent")
-            .description(strings::version(VERSION))
+            .description(format!("{}\n{}", strings::version(VERSION), strings::copyright()))
             .width(400.0)
             .centered()
             .footer(|ui| {

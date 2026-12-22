@@ -366,7 +366,7 @@ pub fn settings_logs() -> &'static str {
 }
 
 pub fn settings_logs_hint() -> &'static str {
-    pick("The agent's journal, useful when something goes wrong.", "Le journal de l'agent, utile en cas de problème.")
+    pick("The agent's log, useful when something goes wrong.", "Le journal de l'agent, utile en cas de problème.")
 }
 
 pub fn about() -> &'static str {
@@ -374,7 +374,11 @@ pub fn about() -> &'static str {
 }
 
 pub fn about_text() -> &'static str {
-    pick("Prints on this computer's printers from the web sites you authorize.", "Imprime sur les imprimantes de ce poste depuis les sites web que vous autorisez.")
+    pick("Prints on this computer's printers from the websites you authorize.", "Imprime sur les imprimantes de ce poste depuis les sites web que vous autorisez.")
+}
+
+pub fn copyright() -> &'static str {
+    include_str!("../LICENSE").lines().find(|line| line.starts_with("Copyright")).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -412,6 +416,11 @@ mod tests {
         for c in ['\u{2013}', '\u{2014}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2026}'] {
             assert!(!source.contains(c), "U+{:04X}", c as u32);
         }
+    }
+
+    #[test]
+    fn copyright_is_the_line_of_the_license() {
+        assert!(copyright().starts_with("Copyright (c) 20"), "{}", copyright());
     }
 
     // The only test that changes the language of the process.
