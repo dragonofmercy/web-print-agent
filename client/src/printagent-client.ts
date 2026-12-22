@@ -3,6 +3,8 @@ export interface PrinterInfo {
   isDefault: boolean;
   status: string;
   paperSizes: string[];
+  /** Paper trays. Absent before agent 0.2.0. */
+  bins?: string[];
 }
 
 export interface PrintOptions {
@@ -10,6 +12,14 @@ export interface PrintOptions {
   paperSize?: string;
   color?: boolean;
   orientation?: 'portrait' | 'landscape';
+  /** `none` is single-sided, `long` and `short` name the edge the pages turn on. Agent 0.2.0 or later, like the options below. */
+  duplex?: 'none' | 'long' | 'short';
+  /** A tray of `PrinterInfo.bins`, or its number. */
+  bin?: string;
+  /** For example `1-3,5`. */
+  pages?: string;
+  /** `noscale` prints at the real size. */
+  scale?: 'fit' | 'shrink' | 'noscale';
 }
 
 export interface PrintRequest {
@@ -57,7 +67,7 @@ export class PrintAgent {
       handshakeTimeoutMs: options.handshakeTimeoutMs ?? 30_000,
       reconnectInitialDelayMs: options.reconnectInitialDelayMs ?? 1_000,
       reconnectMaxDelayMs: options.reconnectMaxDelayMs ?? 30_000,
-      clientVersion: options.clientVersion ?? '0.1.5',
+      clientVersion: options.clientVersion ?? '0.2.0',
     };
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
   }

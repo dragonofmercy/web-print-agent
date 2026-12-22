@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PrintAgent — Test Page</title>
+  <title>PrintAgent - Test Page</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -219,7 +219,7 @@
   <div class="wrap">
     <header>
       <div>
-        <h1>PrintAgent — Test Page</h1>
+        <h1>PrintAgent - Test Page</h1>
         <div class="sub">Standalone client demo. Talks to <code>wss://127.0.0.1:8443..8447/ws</code></div>
       </div>
       <div class="status">
@@ -274,6 +274,24 @@
             <option value="portrait">Portrait</option>
             <option value="landscape">Landscape</option>
           </select>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field">
+          Duplex
+          <select id="select-duplex"><option value="">(default)</option><option>none</option><option>long</option><option>short</option></select>
+        </label>
+        <label class="field">
+          Scale
+          <select id="select-scale"><option value="">(default)</option><option>fit</option><option>shrink</option><option>noscale</option></select>
+        </label>
+        <label class="field">
+          Bin
+          <input type="text" id="input-bin" placeholder="name or number">
+        </label>
+        <label class="field">
+          Pages
+          <input type="text" id="input-pages" placeholder="1-3,5">
         </label>
       </div>
       <div class="row">
@@ -412,6 +430,7 @@
           meta.className = 'meta'
           const sizesCount = p.paperSizes?.length ?? 0
           meta.textContent = `${p.status} - ${sizesCount} paper sizes`
+          if (p.bins?.length) meta.textContent += ` - bins: ${p.bins.join(', ')}`
           card.appendChild(name)
           card.appendChild(meta)
           printersDiv.appendChild(card)
@@ -514,13 +533,14 @@
         const copies = Math.max(1, parseInt(inputCopies.value) || 1)
         const paperSize = selectPaper.value || undefined
         const orientation = selectOrientation.value || undefined
+        const [duplex, scale, bin, pages] = ['select-duplex', 'select-scale', 'input-bin', 'input-pages'].map((id) => document.getElementById(id).value.trim() || undefined)
         const pdfBase64 = bytesToBase64(pdfBytes)
-        const optsLog = [copies + 'x', paperSize, orientation].filter(Boolean).join(', ')
+        const optsLog = [copies + 'x', paperSize, orientation, duplex, scale, bin && `bin ${bin}`, pages && `pages ${pages}`].filter(Boolean).join(', ')
         log('info', `Submitting print job to "${printerName}" (${optsLog})`)
         const { jobId } = await pa.print({
           printerName,
           pdfBase64,
-          options: { copies, paperSize, color: true, orientation }
+          options: { copies, paperSize, color: true, orientation, duplex, scale, bin, pages }
         })
         log('ok', `Job submitted: ${jobId}`)
       } catch (e) {

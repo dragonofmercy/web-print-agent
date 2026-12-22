@@ -3,12 +3,22 @@ export interface PrinterInfo {
     isDefault: boolean;
     status: string;
     paperSizes: string[];
+    /** Paper trays. Absent before agent 0.2.0. */
+    bins?: string[];
 }
 export interface PrintOptions {
     copies?: number;
     paperSize?: string;
     color?: boolean;
     orientation?: 'portrait' | 'landscape';
+    /** `none` is single-sided, `long` and `short` name the edge the pages turn on. Agent 0.2.0 or later, like the options below. */
+    duplex?: 'none' | 'long' | 'short';
+    /** A tray of `PrinterInfo.bins`, or its number. */
+    bin?: string;
+    /** For example `1-3,5`. */
+    pages?: string;
+    /** `noscale` prints at the real size. */
+    scale?: 'fit' | 'shrink' | 'noscale';
 }
 export interface PrintRequest {
     printerName: string;
