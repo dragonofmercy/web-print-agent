@@ -129,7 +129,7 @@ impl Shared {
 
 /// Deprecated for its lack of post-quantum algorithms, which a server on the loopback address does not need.
 #[allow(deprecated)]
-fn crypto() -> Arc<CryptoProvider> {
+pub(crate) fn crypto() -> Arc<CryptoProvider> {
     Arc::new(ring::default_provider())
 }
 

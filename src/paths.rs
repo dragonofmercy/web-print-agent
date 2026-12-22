@@ -7,8 +7,8 @@ use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStr
 use windows::Win32::Security::{ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::Win32::UI::Shell::{FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-use windows::core::{BOOL, HSTRING, PWSTR};
+use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::core::{BOOL, GUID, HSTRING, PWSTR};
 
 pub struct Paths {
     pub root: PathBuf,
@@ -17,14 +17,7 @@ pub struct Paths {
 impl Paths {
     /// `%APPDATA%\PrintAgent`
     pub fn app() -> Self {
-        // Asked from the shell, not the environment: uninstalling deletes this directory.
-        let roaming = unsafe {
-            let raw = SHGetKnownFolderPath(&FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, None).expect("no roaming app data folder");
-            let path = raw.to_hstring().to_os_string();
-            CoTaskMemFree(Some(raw.0.cast()));
-            path
-        };
-        Self::new(Path::new(&roaming).join("PrintAgent"))
+        Self::new(known_folder(&FOLDERID_RoamingAppData).join("PrintAgent"))
     }
 
     pub fn new(root: PathBuf) -> Self {
@@ -52,6 +45,21 @@ impl Paths {
         fs::create_dir_all(self.logs())?;
         Ok(restrict(&self.root).map_err(|e| format!("Could not apply restrictive ACL to '{}': {e}", self.root.display())))
     }
+}
+
+/// Asked from the shell, not the environment: uninstalling deletes one of these directories, updating runs a file of the other.
+fn known_folder(id: &GUID) -> PathBuf {
+    unsafe {
+        let raw = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).expect("no application data folder");
+        let path = raw.to_hstring().to_os_string();
+        CoTaskMemFree(Some(raw.0.cast()));
+        path.into()
+    }
+}
+
+/// `%LOCALAPPDATA%\PrintAgent\updates`, the downloaded setups.
+pub fn update_cache() -> PathBuf {
+    known_folder(&FOLDERID_LocalAppData).join("PrintAgent").join("updates")
 }
 
 /// Full control for the user, SYSTEM and Administrators only, inherited by the children.

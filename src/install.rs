@@ -1,0 +1,88 @@
+//! The installed copy: how it is recognized, and what it removes when it is uninstalled.
+
+use std::env;
+use std::path::Path;
+
+use winreg::RegKey;
+use winreg::enums::HKEY_CURRENT_USER;
+
+use crate::config::ConfigStore;
+use crate::paths::{Paths, delete_tree};
+
+pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrintAgent";
+
+/// The executable sits in the folder that the setup recorded, so it can update itself.
+pub fn is_installed() -> bool {
+    let location = RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).and_then(|key| key.get_value::<String, _>("InstallLocation"));
+    location.is_ok_and(|location| env::current_exe().is_ok_and(|exe| location_matches(&location, &exe)))
+}
+
+/// Case and one trailing backslash are ignored.
+fn location_matches(location: &str, exe: &Path) -> bool {
+    let location = location.strip_suffix('\\').unwrap_or(location);
+    !location.is_empty() && exe.parent().and_then(Path::to_str).is_some_and(|dir| dir.eq_ignore_ascii_case(location))
+}
+
+/// Removes the certificates from the trusted roots, then the data folder. A step that fails does not stop the others.
+pub fn unregister(paths: &Paths, untrust: &dyn Fn(&str) -> Result<(), String>) {
+    let config = ConfigStore::new(paths.config()).load();
+    for thumbprint in config.cert_thumbprint.iter().chain(&config.stale_cert_thumbprints) {
+        if let Err(e) = untrust(thumbprint) {
+            tracing::warn!("{e}");
+        }
+    }
+    if !delete_tree(&paths.root) {
+        tracing::warn!("Could not delete all of {}", paths.root.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn location_matching() {
+        let exe = Path::new(r"C:\Apps\Print Agent\PrintAgent.exe");
+        assert!(location_matches(r"C:\Apps\Print Agent", exe));
+        assert!(location_matches(r"c:\apps\print agent\", exe));
+        assert!(!location_matches(r"C:\Apps\Print Agent", Path::new(r"C:\Apps\Print Agent\sub\PrintAgent.exe")));
+        assert!(!location_matches(r"C:\Apps\Print", exe));
+        assert!(!location_matches("", exe));
+        assert!(!location_matches("", Path::new("PrintAgent.exe")));
+    }
+
+    #[test]
+    fn a_test_binary_is_not_installed() {
+        assert!(!is_installed());
+    }
+
+    #[test]
+    fn unregister_removes_the_certificates_then_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("PrintAgent"));
+        std::fs::create_dir_all(paths.logs()).unwrap();
+        ConfigStore::new(paths.config())
+            .update(|c| {
+                c.cert_thumbprint = Some("C".into());
+                c.stale_cert_thumbprints = vec!["A".into(), "B".into()];
+            })
+            .unwrap();
+        let removed = RefCell::new(Vec::new());
+        unregister(&paths, &|thumbprint| {
+            assert!(paths.config().exists(), "the folder goes last");
+            removed.borrow_mut().push(thumbprint.to_string());
+            Err("refused".into())
+        });
+        assert_eq!(*removed.borrow(), ["C", "A", "B"]);
+        assert!(!paths.root.exists());
+    }
+
+    #[test]
+    fn unregister_accepts_a_missing_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("PrintAgent"));
+        unregister(&paths, &|_| panic!("nothing to remove"));
+        assert!(!paths.root.exists());
+    }
+}
