@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
@@ -40,13 +40,27 @@ impl ConfigStore {
     }
 
     pub fn load(&self) -> Config {
-        let _guard = self.lock.lock().unwrap();
-        self.read().unwrap_or_default()
+        let _guard = self.guard();
+        match self.read() {
+            Ok(Ok(config)) => return config,
+            Ok(Err(e)) => tracing::warn!("Invalid {}, using the default configuration: {e}", self.path.display()),
+            Err(e) => tracing::warn!("Could not read {}, using the default configuration: {e}", self.path.display()),
+        }
+        Config::default()
     }
 
     pub fn update<R>(&self, f: impl FnOnce(&mut Config) -> R) -> io::Result<R> {
-        let _guard = self.lock.lock().unwrap();
-        let mut config = self.read()?;
+        let _guard = self.guard();
+        let mut config = match self.read()? {
+            Ok(config) => config,
+            Err(e) => {
+                // The write below replaces the file: keep the origins and thumbprints it may still hold.
+                let copy = self.path.with_extension("json.bad");
+                fs::copy(&self.path, &copy)?;
+                tracing::warn!("Invalid {}, kept as {}: {e}", self.path.display(), copy.display());
+                Config::default()
+            }
+        };
         let result = f(&mut config);
         self.write(&config)?;
         Ok(result)
@@ -56,11 +70,17 @@ impl ConfigStore {
         self.load().allowed_origins.iter().any(|o| o == origin)
     }
 
-    /// Missing or corrupt gives the defaults; an unreadable file is an error, so `update` never overwrites it.
-    fn read(&self) -> io::Result<Config> {
+    /// The lock guards the file, not data in memory, so a panic in an `update` closure leaves nothing inconsistent.
+    fn guard(&self) -> MutexGuard<'_, ()> {
+        self.lock.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Missing or empty gives the defaults. The outer error is an unreadable file, the inner one a file that does not parse.
+    fn read(&self) -> io::Result<serde_json::Result<Config>> {
         match fs::read(&self.path) {
-            Ok(bytes) => Ok(serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).unwrap_or_default()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
+            Ok(bytes) if bytes.is_empty() => Ok(Ok(Config::default())),
+            Ok(bytes) => Ok(serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Ok(Config::default())),
             Err(e) => Err(e),
         }
     }
@@ -68,11 +88,16 @@ impl ConfigStore {
     fn write(&self, config: &Config) -> io::Result<()> {
         // Flushed sibling then rename: a power cut leaves the old file or the new one, never half of it.
         let temp = self.path.with_extension("json.tmp");
-        let mut file = fs::File::create(&temp)?;
-        file.write_all(&serde_json::to_vec_pretty(config)?)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temp, &self.path)
+        let replace = || {
+            let mut file = fs::File::create(&temp)?;
+            file.write_all(&serde_json::to_vec_pretty(config)?)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, &self.path)
+        };
+        replace().inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
     }
 }
 
@@ -141,6 +166,45 @@ mod tests {
             let _exclusive = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
             assert!(store.update(|c| c.auto_update = false).is_err());
         }
+        assert!(store.is_origin_allowed("https://a.test"));
+    }
+
+    #[test]
+    fn update_keeps_a_copy_of_a_file_that_does_not_parse() {
+        let (_dir, path, store) = store();
+        let original = br#"{"AutoUpdate":"false","AllowedOrigins":["https://a.test"]}"#;
+        fs::write(&path, original).unwrap();
+        store.update(|c| c.allowed_origins.push("https://b.test".into())).unwrap();
+        assert_eq!(fs::read(path.with_extension("json.bad")).unwrap(), original);
+        assert_eq!(store.load().allowed_origins, ["https://b.test"]);
+    }
+
+    #[test]
+    fn update_fails_when_the_copy_fails() {
+        let (_dir, path, store) = store();
+        fs::write(&path, "{ not json").unwrap();
+        fs::create_dir(path.with_extension("json.bad")).unwrap();
+        assert!(store.update(|c| c.auto_update = false).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{ not json");
+    }
+
+    #[test]
+    fn failed_rename_leaves_no_temporary_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let (dir, path, store) = store();
+        fs::write(&path, "{}").unwrap();
+        let _in_use = fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&path).unwrap();
+        assert!(store.update(|c| c.auto_update = false).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn panic_in_update_does_not_break_later_calls() {
+        let (_dir, _path, store) = store();
+        store.update(|c| c.allowed_origins.push("https://a.test".into())).unwrap();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.update(|_| panic!("closure"))));
+        assert!(panicked.is_err());
         assert!(store.is_origin_allowed("https://a.test"));
     }
 

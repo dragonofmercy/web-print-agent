@@ -55,7 +55,8 @@ impl Options {
             options: Options,
         }
         // Notepad and PowerShell may save the file with a BOM, which serde_json rejects.
-        serde_json::from_str::<File>(json.trim_start_matches('\u{feff}')).map(|f| f.options).map_err(|e| e.to_string())
+        let options = serde_json::from_str::<File>(json.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?.options;
+        if options.port_range.is_empty() { Err("PortRange is empty".into()) } else { Ok(options) }
     }
 
     /// Reads `appsettings.json` in `dir`. The string is a warning to log once a logger exists.
@@ -135,7 +136,14 @@ mod tests {
 
     #[test]
     fn invalid_file_gives_the_defaults_and_a_warning() {
-        for json in ["{ not json", "", r#"{"PrintAgent":{"MaxQueuedJobs":"many"}}"#, r#"{"PrintAgent":{"PortRange":[70000]}}"#, r#"{"PrintAgent":{"MaxRunSeconds":-1}}"#] {
+        for json in [
+            "{ not json",
+            "",
+            r#"{"PrintAgent":{"MaxQueuedJobs":"many"}}"#,
+            r#"{"PrintAgent":{"PortRange":[70000]}}"#,
+            r#"{"PrintAgent":{"PortRange":[]}}"#,
+            r#"{"PrintAgent":{"MaxRunSeconds":-1}}"#,
+        ] {
             let dir = tempfile::tempdir().unwrap();
             fs::write(dir.path().join("appsettings.json"), json).unwrap();
             let (options, warning) = Options::load(dir.path());
