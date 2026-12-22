@@ -168,11 +168,11 @@ impl Drop for Watcher {
     }
 }
 
-/// Calls `changed` each time two successive snapshots differ.
+/// Calls `changed` each time two successive snapshots differ. Every snapshot is taken on the thread: the spooler can hang.
 pub fn watch(mut snapshot: impl FnMut() -> Vec<String> + Send + 'static, every: Duration, changed: impl Fn() + Send + 'static) -> Watcher {
     let (stop, stopped) = mpsc::channel();
-    let mut last = snapshot();
     let thread = thread::spawn(move || {
+        let mut last = snapshot();
         while stopped.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {
             let current = snapshot();
             if current != last {
@@ -233,12 +233,13 @@ mod tests {
         // The channels force one poll at a time.
         let (feed, snapshots) = mpsc::sync_channel::<&str>(0);
         let (call, calls) = mpsc::channel();
-        let first = thread::spawn(move || {
-            feed.send("a").unwrap();
-            feed
-        });
-        let watcher = watch(move || snapshots.recv().map(|s| vec![s.into()]).unwrap_or_default(), Duration::from_millis(1), move || call.send(()).unwrap());
-        let feed = first.join().unwrap();
+        // The timeout is only reached when `watch` waits for the first snapshot, which must not block its caller.
+        let watcher = watch(
+            move || snapshots.recv_timeout(Duration::from_secs(10)).map(|s| vec![s.into()]).unwrap_or_default(),
+            Duration::from_millis(1),
+            move || call.send(()).unwrap(),
+        );
+        // The first snapshot is not a change.
         for (name, expected) in [("a", 0), ("b", 1), ("b", 0), ("a", 1)] {
             feed.send(name).unwrap();
             // Taken by the next poll, so the comparison of `name` is over.
