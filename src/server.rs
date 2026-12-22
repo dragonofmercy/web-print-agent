@@ -17,18 +17,17 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use serde_json::Value;
 use socket2::{Domain, Socket, Type};
-use tokio::io::{AsyncWriteExt, DuplexStream, copy, duplex, sink, split};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, copy, duplex, sink, split};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
-use tokio::time::{interval_at, sleep, timeout};
+use tokio::time::{MissedTickBehavior, interval_at, sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
-use tokio_rustls::server::TlsStream;
 
 use crate::cert::Cert;
 use crate::config::ConfigStore;
@@ -38,6 +37,8 @@ use crate::rpc::Rpc;
 
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
 const PING_INTERVAL: Duration = Duration::from_secs(30);
+/// How long a client may leave its replies unread.
+const SEND_LIMIT: Duration = Duration::from_secs(30);
 /// How long a client may take to close its side once the agent has closed its own.
 const LINGER: Duration = Duration::from_secs(5);
 
@@ -209,9 +210,10 @@ async fn serve(tcp: TcpStream, tls: TlsAcceptor, app: Router, mut stopping: watc
 }
 
 /// Copies between the TLS stream and the HTTP side. When the HTTP side ends, what the client still sends is read and dropped:
-/// closing a socket with unread data resets it, and the client would lose the close frame with its code.
-async fn relay(tls: TlsStream<TcpStream>, http: DuplexStream) {
-    let (mut from_client, mut to_client) = split(tls);
+/// closing a socket with unread data resets it, and the client would lose the close frame with its code. A client that stops
+/// reading is dropped, which fails the pending write of its WebSocket and frees its slot.
+async fn relay(client: impl AsyncRead + AsyncWrite, http: DuplexStream) {
+    let (mut from_client, mut to_client) = split(client);
     let (mut from_http, mut to_http) = split(http);
     let input = async {
         let _ = copy(&mut from_client, &mut to_http).await;
@@ -219,8 +221,17 @@ async fn relay(tls: TlsStream<TcpStream>, http: DuplexStream) {
         let _ = copy(&mut from_client, &mut sink()).await;
     };
     let output = async {
-        let _ = copy(&mut from_http, &mut to_client).await;
-        let _ = to_client.shutdown().await;
+        let mut buffer = vec![0; 16 * 1024];
+        while let Ok(n @ 1..) = from_http.read(&mut buffer).await {
+            let sent = async {
+                to_client.write_all(&buffer[..n]).await?;
+                to_client.flush().await
+            };
+            if !matches!(timeout(SEND_LIMIT, sent).await, Ok(Ok(()))) {
+                break;
+            }
+        }
+        let _ = timeout(LINGER, to_client.shutdown()).await;
     };
     tokio::pin!(input, output);
     tokio::select! {
@@ -254,6 +265,7 @@ async fn upgrade(State(shared): State<Arc<Shared>>, headers: HeaderMap, ws: Resu
 async fn exchange(mut ws: WebSocket, shared: &Shared, conn: &Arc<Connection>, mut outbox: UnboundedReceiver<String>, slot: Arc<OwnedSemaphorePermit>) {
     let mut stopping = shared.stopping.subscribe();
     let mut ping = interval_at(tokio::time::Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut dispatch: Option<JoinHandle<()>> = None;
     loop {
         let message = tokio::select! {
@@ -710,6 +722,46 @@ mod tests {
             assert_eq!(call(&mut allowed, "getLocalPrinters", json!({})).await["error"]["code"], -32000);
         });
         agent.server.stop(DEADLINE);
+    }
+
+    #[test]
+    fn job_events_arrive_during_a_prompt() {
+        let agent = agent(|_| {});
+        run(async {
+            let mut socket = agent.client.open(Some(B)).await.unwrap();
+            agent.decide.send(Decision::Approved).unwrap();
+            assert!(call(&mut socket, "agent.hello", json!({})).await["result"].is_object());
+            agent.prompted.recv_timeout(DEADLINE).unwrap();
+            send(&mut socket, json!({ "id": 1, "method": "print", "params": { "printerName": "HP", "pdfBase64": BASE64_STANDARD.encode("%PDF-1.4") } })).await;
+            // Submitted, Printing and the reply
+            for _ in 0..3 {
+                assert!(read(&mut socket).await.get("error").is_none());
+            }
+
+            agent.store.update(|c| c.allowed_origins.retain(|o| o != B)).unwrap();
+            send(&mut socket, json!({ "id": 2, "method": "agent.hello" })).await;
+            agent.prompted.recv_timeout(DEADLINE).unwrap();
+            agent.printed.send(RunResult { exit_code: 0, stderr: String::new() }).unwrap();
+            assert_eq!(read(&mut socket).await["params"]["status"], "Completed");
+            agent.decide.send(Decision::Refused).unwrap();
+            assert_eq!(read(&mut socket).await["error"]["code"], -32000);
+        });
+        agent.server.stop(DEADLINE);
+    }
+
+    #[test]
+    fn client_that_never_reads_is_dropped() {
+        // The clock is paused: it jumps ahead as soon as everything waits.
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap();
+        runtime.block_on(async {
+            let (client, _silent) = duplex(1024);
+            let (mut http, relayed) = duplex(1024);
+            let relay = tokio::spawn(relay(client, relayed));
+            // Otherwise blocked forever, and its slot with it
+            let written = timeout(Duration::from_secs(3600), http.write_all(&[0; 1024 * 1024])).await;
+            assert!(written.expect("the relay goes on").is_err());
+            relay.await.unwrap();
+        });
     }
 
     #[test]

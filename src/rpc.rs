@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -6,7 +6,8 @@ use std::sync::atomic::Ordering;
 use base64::Engine;
 use base64::alphabet;
 use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
-use serde::Serialize;
+use serde::de::{IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -26,7 +27,56 @@ pub struct Rpc {
     pub max_pdf_bytes: usize,
 }
 
-type Request<'a> = HashMap<String, &'a RawValue>;
+/// Raw values, to echo the id unchanged.
+#[derive(Default)]
+struct Request<'a> {
+    id: Option<&'a RawValue>,
+    method: Option<&'a RawValue>,
+    params: Option<&'a RawValue>,
+}
+
+/// Not derived: that also accepts an array and refuses a duplicate key, where the last one has always won. The other keys are
+/// skipped without being stored, because any site can send 20 MiB of them before it is authorized.
+impl<'de> Deserialize<'de> for Request<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "lowercase")]
+        enum Key {
+            Id,
+            Method,
+            Params,
+            #[serde(other)]
+            Other,
+        }
+
+        struct Object;
+
+        impl<'de> Visitor<'de> for Object {
+            type Value = Request<'de>;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut request = Request::default();
+                while let Some(key) = map.next_key()? {
+                    match key {
+                        Key::Id => request.id = Some(map.next_value()?),
+                        Key::Method => request.method = Some(map.next_value()?),
+                        Key::Params => request.params = Some(map.next_value()?),
+                        Key::Other => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(request)
+            }
+        }
+
+        deserializer.deserialize_map(Object)
+    }
+}
 
 #[derive(Serialize)]
 struct Response<'a> {
@@ -45,24 +95,23 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(&alphabet::STANDARD, GeneralP
 impl Rpc {
     /// The reply to one message. Blocks, up to the prompt timeout for `agent.hello`, and never panics.
     pub fn dispatch(&self, raw: &str, conn: &Arc<Connection>) -> String {
-        // A map, because serde also reads a struct from an array. Raw values, to echo the id unchanged.
         let request: Request = serde_json::from_str(raw).unwrap_or_default();
         let outcome = catch_unwind(AssertUnwindSafe(|| self.call(&request, conn))).unwrap_or_else(|_| {
             tracing::error!("A request from {} panicked", conn.origin);
-            Err(RpcError::new(codes::INTERNAL_ERROR, "Internal error"))
+            Err(internal_error())
         });
         let (result, error) = match outcome {
             Ok(result) => (Some(result), None),
             Err(error) => (None, Some(error)),
         };
-        let id = request.get("id").copied().filter(|id| id.get() != "null");
+        let id = request.id.filter(|id| id.get() != "null");
         serde_json::to_string(&Response { jsonrpc: "2.0", id, result, error }).expect("strings and JSON values always serialize")
     }
 
     fn call(&self, request: &Request, conn: &Arc<Connection>) -> Result<Value, RpcError> {
         let invalid = || RpcError::new(codes::INVALID_REQUEST, "Invalid Request");
-        let method: String = request.get("method").and_then(|m| serde_json::from_str(m.get()).ok()).unwrap_or_default();
-        let params = || request.get("params").map_or(Ok(Value::Null), |p| serde_json::from_str(p.get())).map_err(|_| invalid());
+        let method: String = request.method.and_then(|m| serde_json::from_str(m.get()).ok()).unwrap_or_default();
+        let params = || request.params.map_or(Ok(Value::Null), |p| serde_json::from_str(p.get())).map_err(|_| invalid());
         match method.as_str() {
             "" => Err(invalid()),
             "agent.hello" => self.hello(conn),
@@ -90,6 +139,10 @@ impl Rpc {
     fn hello(&self, conn: &Connection) -> Result<Value, RpcError> {
         if self.pairing.request(&conn.origin) != Decision::Approved {
             return Err(not_authorized());
+        }
+        // The approval could not be saved. A success here would be contradicted by every later call.
+        if !self.pairing.is_allowed(&conn.origin) {
+            return Err(internal_error());
         }
         conn.paired.store(true, Ordering::SeqCst);
         Ok(json!({
@@ -142,6 +195,10 @@ impl Rpc {
         }
         Ok(result)
     }
+}
+
+fn internal_error() -> RpcError {
+    RpcError::new(codes::INTERNAL_ERROR, "Internal error")
 }
 
 fn not_authorized() -> RpcError {
@@ -348,6 +405,31 @@ mod tests {
         for raw in [r#"{"method":"nope"}"#, r#"{"method":"nope","id":null}"#] {
             assert_eq!(f.rpc.dispatch(raw, &f.conn), r#"{"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: nope"}}"#);
         }
+    }
+
+    #[test]
+    fn unknown_keys_are_ignored_and_the_last_duplicate_wins() {
+        let f = fixture();
+        let raw = r#"{"x":{"id":9},"id":1,"method":"print","params":[],"\u0069d":2,"":[[]],"method":"nope","params":{},"ID":3,"Method":"print"}"#;
+        assert_eq!(f.rpc.dispatch(raw, &f.conn), r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"Method not found: nope"}}"#);
+        let raw = r#"{"id":1,"method":"getJobStatus","params":{"jobId":5},"params":{"jobId":"x"},"id":null}"#;
+        assert_eq!(f.rpc.dispatch(raw, &f.conn), r#"{"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid jobId format."}}"#);
+    }
+
+    #[test]
+    fn approval_that_cannot_be_saved_is_an_error() {
+        let mut f = fixture();
+        f.store.update(|c| c.allowed_origins.clear()).unwrap();
+        f.conn = Connection::new(ORIGIN.into(), false).0;
+        // A directory in place of the file makes every update fail.
+        let config = f._dir.path().join("config.json");
+        std::fs::remove_file(&config).unwrap();
+        std::fs::create_dir(&config).unwrap();
+        assert_eq!(f.call("agent.hello", json!({})), error(-32603, "Internal error"));
+        assert!(!f.conn.paired.load(Ordering::SeqCst));
+        std::fs::remove_dir(&config).unwrap();
+        assert!(f.call("agent.hello", json!({})).is_ok());
+        assert!(f.call("getLocalPrinters", json!({})).is_ok());
     }
 
     #[test]

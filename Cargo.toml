@@ -32,6 +32,7 @@ windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Globaliza
 [dev-dependencies]
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 tempfile = "3.27.0"
+tokio = { version = "1.55.0", default-features = false, features = ["test-util"] }
 tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
 
 [build-dependencies]
