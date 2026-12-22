@@ -41,7 +41,7 @@ For a later release, replace 0.2.0 and 0.2.1 by the version to test and the next
 
 - [ ] A click on the tray icon opens the panel. Closing it leaves the icon.
 - [ ] With the panel closed, then minimized, a launch from the Start menu brings the panel to the front. Task Manager shows one `PrintAgent.exe`.
-- [ ] The four pages show the right content: address and version, printers, authorized sites, settings.
+- [ ] The four pages show the right content: address and version, printers, authorized sites, settings. **About** in the settings shows the version, and the copyright line of `LICENSE` under it.
 - [ ] Change the light or dark theme of Windows with the panel open: the panel follows.
 - [ ] The tray menu has Open, Check for updates, Open logs and Quit, and each one works.
 - [ ] Two monitors with different scales (for example 100% and 150%): move the panel from one to the other. Text and icons stay sharp and the layout stays right. Close it and open it again on each monitor.
@@ -51,21 +51,40 @@ For a later release, replace 0.2.0 and 0.2.1 by the version to test and the next
 
 - [ ] Open the demo page and click Connect. The prompt shows the right site, and Refuse is the default button.
 - [ ] Click Refuse. The page gets error -32000. Another connection within 5 minutes is refused without a prompt.
-- [ ] Quit and launch the agent again (this clears the refusal), then connect and click Allow. The page connects and lists the printers. The site is on the Authorized sites page.
+- [ ] Quit and launch the agent again (this clears the refusal). The page connects again by itself within a minute, and the prompt comes back: click Allow. The page connects and lists the printers. The site is on the Authorized sites page.
 - [ ] Reload the page and connect: no prompt.
 - [ ] Remove the site in the panel while the page is connected. The next request of the page fails with -32000.
-- [ ] Connect again and leave the prompt open. The page gives up after 30 seconds, the prompt closes after 60 and counts as a refusal. Restart the agent and allow the site for the next tests.
+- [ ] Reload the page, connect and leave the prompt open. It closes after 60 seconds and counts as a refusal: the page gets error -32000. Restart the agent and allow the site for the next tests.
+- [ ] Quit the agent, wait one minute and launch it. The page connects again by itself within a minute, without a prompt.
+- [ ] Open the demo page from four sites that are not authorized (another name or another port is another site) and click Connect in each one, without answering. Three prompts open, and the fourth page gets error -32000 at once. Answer one prompt, then connect again from the fourth page: its prompt opens.
 
 ## Printing
 
 - [ ] **Test page** on the Printers page prints, and appears in the latest prints.
 - [ ] Print a real PDF of several pages from the demo page. The page gets Submitted, Printing and Completed, in that order. The panel shows the time, site, printer and result.
 - [ ] `duplex`: `long`, `short`, then `none` on a printer that can print both sides.
-- [ ] `bin`: print from each of two trays, by a name of the list of the demo page, then by number.
+- [ ] `bin`: print from each of two trays, by their names in the list of the demo page.
+- [ ] `bin` with a no-break space: French drivers often name their trays this way (`Bac 1`). Do not copy the name from the page, the browser can turn the no-break space into a plain one. Type the line below in the console of the browser, with the name of a tray that is not the default one and holds a different paper. The job ends in Completed and the paper comes from that tray.
+
+  ```js
+  document.getElementById('input-bin').value = 'Bac\u00a01'
+  ```
+
 - [ ] `pages`: `1-2,4` prints pages 1, 2 and 4 only.
 - [ ] Print a label at `noscale` on the label printer. Measure it: its size is the one of the PDF. Compare with `fit`.
 - [ ] Print without any new option: the result is the same as with 0.1.x.
-- [ ] Turn the printer off or cause another failure. When the job fails, a notification shows the printer and the error, and a click on it opens the panel.
+- [ ] Make a print fail: rename the print engine, then print from the demo page. The job ends in Failed, a notification shows the printer and `PDF engine not found`, and a click on it opens the panel.
+
+  ```powershell
+  Rename-Item "$app\SumatraPDF.exe" SumatraPDF.off
+  ```
+
+- [ ] Put it back, then print again: the job ends in Completed.
+
+  ```powershell
+  Rename-Item "$app\SumatraPDF.off" SumatraPDF.exe
+  ```
+
 - [ ] Add or remove a printer in Windows: the demo page logs `printers.changed` within a few seconds.
 - [ ] Quit then relaunch during a print: print a PDF large enough to stay in Printing for a few seconds, choose Quit in the tray menu meanwhile, then launch the agent from the Start menu at once. The document comes out complete. The agent waits for the print for 20 seconds at most, then the new copy starts. Only one `PrintAgent.exe` is left.
 
@@ -112,7 +131,8 @@ Run these commands before each of the tests below. They bring back 0.2.0 without
 ```powershell
 function Reset-Agent {
     Start-Process -Wait "$app\PrintAgent.exe" -ArgumentList '--quit'
-    Remove-Item "$cache\*" -ErrorAction Ignore
+    # Written in full: with an empty variable, this would delete the files of the drive.
+    Remove-Item "$env:LOCALAPPDATA\PrintAgent\updates\*" -ErrorAction Ignore
     $config = Get-Content -Raw "$data\config.json" | ConvertFrom-Json
     $config.LastUpdateAttempt = $null
     $config.AutoUpdate = $true
@@ -149,7 +169,7 @@ The agent must be started from this window: the variable exists only there. The 
 
 A damaged download:
 
-- [ ] Reset, then add one byte to the setup of the feed:
+- [ ] Quit the agent and add one byte to the setup of the feed. Only then reset, which launches the agent:
 
   ```powershell
   [IO.File]::AppendAllText("$feed\PrintAgent-0.2.1-setup.exe", 'x')
@@ -187,6 +207,11 @@ A setup that cannot replace the files:
   ```
 
 - [ ] `Releases\` holds the 0.2.0 files only.
+
+## Silent setup
+
+- [ ] With the agent running, run `Start-Process Releases\PrintAgent-0.2.0-setup.exe -ArgumentList '/S'`. No window opens, and the icon goes away then comes back by itself.
+- [ ] Quit the agent and run the same command: the agent stays closed.
 
 ## Uninstallation
 

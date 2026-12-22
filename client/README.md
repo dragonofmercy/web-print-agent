@@ -46,11 +46,14 @@ All of them are optional.
 | `pages`       | Pages and ranges, for example `1-3,5`. |
 | `scale`       | `fit`, `shrink`, `noscale` (real size, for labels). |
 
+A `paperSize` or `bin` of more than 64 characters, with a comma or a control character, or that starts with `-`, is refused.
+
 `duplex`, `bin`, `pages`, `scale` and `PrinterInfo.bins` need agent 0.2.0 or later. An older agent ignores the four options, so check `agentVersion`, which `connect()` returns, when they matter. An invalid value is refused with code -32602.
 
 ## Behavior
 
 - The client tries `wss://127.0.0.1:8443..8447` until one accepts.
 - It calls `agent.hello` first; the agent may show an authorization prompt to the user. If the user allows the site, `connect()` resolves; if not, it rejects with an `RpcError` of code -32000 (`OriginNotAuthorized`).
-- A request that gets no answer within `handshakeTimeoutMs` (30 seconds by default) rejects. The prompt stays open for 60 seconds, so pass a higher value to give the user all that time.
-- When the connection closes, the client connects again after 1 second. If it cannot reach the agent then, it stops trying: call `connect()` again.
+- A request that gets no answer within `handshakeTimeoutMs` (75 seconds by default) rejects. Keep it above the 60 seconds during which the prompt stays open.
+- When the connection closes, the waiting requests reject at once and the client connects again after 1 second. While it cannot reach the agent, it tries again, with a delay that doubles up to 30 seconds. It does not try again after a refusal.
+- If the first `connect()` finds no agent, it rejects and nothing is retried: call it again.

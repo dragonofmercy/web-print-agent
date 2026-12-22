@@ -48,6 +48,8 @@ Web pages can choose the number of copies, paper size, orientation and colour, a
 | `pages`  | For example `1-3,5`            | Prints these pages only. |
 | `scale`  | `fit`, `shrink`, `noscale`     | Fits the page to the paper, only shrinks a page that is too large, or prints at the real size. |
 
+A paper size or tray name can have 64 characters at most. It is refused if it holds a comma or a control character, or starts with `-`.
+
 The [wiki](https://github.com/dragonofmercy/web-print-agent/wiki) has the user manual and the description of the protocol.
 
 ## Repository layout
@@ -113,7 +115,7 @@ It does not tag, push or publish anything. To publish updates of your own fork, 
 
 ## Installation
 
-Run the setup from the [releases page](https://github.com/dragonofmercy/web-print-agent/releases/latest). It installs for the current user, without administrator rights, in `%LOCALAPPDATA%\Programs\PrintAgent`. `/S` installs silently.
+Run the setup from the [releases page](https://github.com/dragonofmercy/web-print-agent/releases/latest). It installs for the current user, without administrator rights, in `%LOCALAPPDATA%\Programs\PrintAgent`. `/S` installs silently, and starts the agent again if it was running.
 
 **Uninstall 0.1.x before installing 0.2.0.** Versions 0.1.x were a .NET application with another installer. They use the same data folder, and their uninstaller deletes it, so uninstalling 0.1.x afterwards would remove the authorized sites of the new version.
 
