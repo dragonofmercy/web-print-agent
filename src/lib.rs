@@ -1,7 +1,12 @@
 pub mod cert;
 pub mod config;
+pub mod conn;
+pub mod error;
+pub mod jobs;
 pub mod options;
 pub mod origin;
 pub mod pairing;
 pub mod paths;
+pub mod printers;
 pub mod strings;
+pub mod sumatra;
