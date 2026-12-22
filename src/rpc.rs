@@ -251,9 +251,9 @@ fn parse_text<T>(options: &Value, name: &str, parse: impl Fn(&str) -> Option<T>)
     parse(value).map(Some).ok_or_else(|| RpcError::invalid_params(format!("Invalid '{name}' value: {value}")))
 }
 
-/// A paper size or a bin.
+/// A paper size or a bin, as the driver names it. A comma would start another print setting.
 fn is_name(value: &str) -> bool {
-    (1..=32).contains(&value.len()) && !value.starts_with('-') && value.bytes().all(|b| b.is_ascii_alphanumeric() || b" _-#().".contains(&b))
+    (1..=64).contains(&value.chars().count()) && !value.starts_with('-') && !value.contains(|c: char| c == ',' || c.is_control())
 }
 
 /// `1-3,5`, with pages from 1 to 99999.
@@ -583,7 +583,15 @@ mod tests {
         for (value, scale) in [("fit", Scale::Fit), ("shrink", Scale::Shrink), ("noscale", Scale::NoScale)] {
             cases.push((json!({ "scale": value }), PrintOptions { scale: Some(scale), ..Default::default() }));
         }
-        for name in ["A4", "Letter", "A3 Extra", "US-Letter", "env_10", "Envelope #10", "B4 (JIS)", "B5 (JIS)", "Envelope DL", "No. 9", &"A".repeat(32)] {
+        let mut names = Vec::new();
+        for name in ["A4", "Letter", "A3 Extra", "US-Letter", "env_10", "Envelope #10", "B4 (JIS)", "B5 (JIS)", "Envelope DL", "No. 9", &"A".repeat(64)] {
+            names.push(name.to_owned());
+        }
+        // What drivers really use: no-break space, accents, degree and multiplication signs, slash, quote.
+        for name in ["Bac\u{a0}1", "Bac sup\u{e9}rieur", "N\u{b0} 10", "A4 210 \u{d7} 297 mm", "6 3/4\"", "A4=foo", "Tray;1", &"\u{e9}".repeat(64)] {
+            names.push(name.to_owned());
+        }
+        for name in &names {
             cases.push((
                 json!({ "paperSize": name }),
                 PrintOptions {
@@ -618,13 +626,19 @@ mod tests {
             for value in [json!(5), Value::Null, json!(true), json!(["1"]), json!({})] {
                 assert_eq!(f.print(json!({ name: value })), error(-32602, format!("Invalid '{name}': expected a string.")));
             }
-            for value in ["", "-monochrome", "A4,2x,monochrome", "A4=foo", "A4\nLetter", "A4;Letter", "../etc/passwd", "1,monochrome", "\u{e9}", &"A".repeat(65)] {
+            for value in ["", "-monochrome", "A4,2x,monochrome", "A4\nLetter", "1,monochrome", &"A".repeat(65)] {
                 assert_eq!(f.print(json!({ name: value })), error(-32602, format!("Invalid '{name}' value: {value}")));
             }
         }
         for name in ["paperSize", "bin"] {
-            let value = "A".repeat(33);
-            assert_eq!(f.print(json!({ name: value })), error(-32602, format!("Invalid '{name}' value: {value}")));
+            for value in ["-", ",", "Tray\u{a0}1,2x", "A4\t", "A4\0", "A4\u{7f}", "A4\u{85}", &"\u{e9}".repeat(65)] {
+                assert_eq!(f.print(json!({ name: value })), error(-32602, format!("Invalid '{name}' value: {value}")));
+            }
+        }
+        for name in ["pages", "duplex", "scale"] {
+            for value in ["A4=foo", "A4;Letter", "../etc/passwd", "\u{e9}", "1\u{a0}"] {
+                assert_eq!(f.print(json!({ name: value })), error(-32602, format!("Invalid '{name}' value: {value}")));
+            }
         }
         let too_long = format!("{}1", "1,".repeat(32));
         for value in ["0", "100000", "4294967297", "1-", "-1", "1-2-3", "1,,2", ",1", "1,", "1 ,2", "+1", "1-0", "2x", "even", "\u{661}", &too_long] {

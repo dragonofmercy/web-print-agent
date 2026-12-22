@@ -291,6 +291,16 @@ mod tests {
     }
 
     #[test]
+    fn paper_and_bin_names_stay_in_one_argument() {
+        let options = PrintOptions {
+            paper_size: Some("6 3/4\" \u{d7} 2".into()),
+            bin: Some("Bac\u{a0}n\u{b0} 1".into()),
+            ..Default::default()
+        };
+        assert_eq!(settings(options), "paper=6 3/4\" \u{d7} 2,bin=Bac\u{a0}n\u{b0} 1");
+    }
+
+    #[test]
     fn missing_engine_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let sumatra = Sumatra {
