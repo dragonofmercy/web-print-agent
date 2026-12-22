@@ -2,11 +2,12 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, panic, process, thread};
 
-use fastframe_instance::{Claim, Slot};
+use fastframe_instance::{Claim, Guard, Slot};
+use fastframe_tray::Tray;
 use serde_json::json;
 use tracing::level_filters::LevelFilter;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -20,17 +21,20 @@ use crate::jobs::{JobRecord, JobStatus, Jobs};
 use crate::options::Options;
 use crate::pairing::Pairing;
 use crate::paths::Paths;
+use crate::printers::Watcher;
 use crate::rpc::Rpc;
 use crate::server::{Server, ServerConfig};
 use crate::sumatra::Sumatra;
 use crate::ui::app::{self, Inbox, Services, UiEvent, UiHandle};
 use crate::ui::dialogs::{self, DialogPairingUi};
+use crate::ui::worker::within;
 use crate::updates::{Feed, Updater, apply_pending_at_startup};
 use crate::{cert, install, paths, printers, strings};
 
 const QUIT_LIMIT: Duration = Duration::from_secs(30);
+const WATCHER_STOP_LIMIT: Duration = Duration::from_secs(2);
 const SERVER_STOP_LIMIT: Duration = Duration::from_secs(3);
-/// With the limit above, less than `QUIT_LIMIT`.
+/// With the other limits, less than `QUIT_LIMIT`.
 const PRINT_END_LIMIT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, PartialEq)]
@@ -64,7 +68,7 @@ pub fn main() -> i32 {
         Command::Quit => i32::from(!quit_running_copy()),
         Command::Unregister => {
             // Not in a file: the log folder is deleted too.
-            let _ = tracing_subscriber::fmt().with_writer(io::stderr).try_init();
+            let _ = tracing_subscriber::fmt().with_writer(io::stderr).log_internal_errors(false).try_init();
             install::remove_registrations();
             install::unregister(&Paths::app(), &cert::untrust);
             0
@@ -75,23 +79,42 @@ pub fn main() -> i32 {
 
 /// True when no copy runs any more.
 fn quit_running_copy() -> bool {
-    // Free when no copy runs. Then this process holds the slot until it exits, right away.
-    match Slot::new(APP_ID).claim("quit", |_| None) {
-        Claim::First(_) => true,
-        Claim::Running(pid) => pid.parse().is_ok_and(|pid| ended(pid, QUIT_LIMIT)),
-        _ => false,
+    // Twice: a copy that ends during the first claim leaves it unanswered.
+    for _ in 0..2 {
+        // Free when no copy runs. Then this process holds the slot until it exits, right away, and a launch waits for that.
+        match Slot::new(APP_ID).claim("quit", |request| reply(request, true, process::id())) {
+            Claim::First(_) => return true,
+            Claim::Running(pid) => return pid.parse().is_ok_and(|pid| ended(pid, QUIT_LIMIT)),
+            Claim::Unanswered => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Handles the request of another launch.
+fn answer(request: &str, handle: &UiHandle) -> Option<String> {
+    let quitting = handle.is_quitting();
+    match request {
+        "show" if !quitting => handle.show(),
+        "quit" => handle.quit(),
+        _ => {}
+    }
+    reply(request, quitting, process::id())
+}
+
+/// What this process answers to another launch: its id, marked when it is about to end. `None` for an unknown request.
+fn reply(request: &str, quitting: bool, pid: u32) -> Option<String> {
+    match request {
+        "show" | "ping" if quitting => Some(format!("quitting {pid}")),
+        "show" | "ping" | "quit" => Some(pid.to_string()),
+        _ => None,
     }
 }
 
-/// The running copy answers another launch with its process id.
-fn answer(request: &str, handle: &UiHandle) -> Option<String> {
-    match request {
-        "show" => handle.show(),
-        "quit" => handle.quit(),
-        "ping" => {}
-        _ => return None,
-    }
-    Some(process::id().to_string())
+/// The id of the copy that answered, when it is about to end.
+fn quitting_pid(reply: &str) -> Option<u32> {
+    reply.strip_prefix("quitting ")?.parse().ok()
 }
 
 /// True when the process `pid` ended within `limit`.
@@ -107,27 +130,73 @@ fn ended(pid: u32, limit: Duration) -> bool {
 
 /// False when the agent could not start.
 fn run(hidden: bool) -> bool {
-    // Before the request below: the running copy needs it to open its panel in front.
-    dialogs::share_foreground();
     let (handle, inbox) = UiHandle::new();
-    let requests = handle.clone();
-    // Windows starting a second copy must not open the panel of the first.
-    let claim = Slot::new(APP_ID).claim(if hidden { "ping" } else { "show" }, move |request| answer(request, &requests));
-    // Held until the message is closed too: `--quit` must not take a copy that still holds its files for one that ended.
-    let (_slot, result) = match claim {
-        Claim::First(guard) => (Some(guard), serve(handle, inbox)),
-        Claim::Unanswered if !hidden => (None, Err(strings::already_running().into())),
-        _ => return true,
+    // Held until the process ends: `--quit` must not take a copy that still holds its files for one that ended.
+    let _slot = match take_slot(hidden, &handle) {
+        Ok(Some(guard)) => guard,
+        Ok(None) => return true,
+        Err(e) => {
+            // Nobody asked for a start by Windows, so nobody waits for a message.
+            if !hidden {
+                dialogs::error(&strings::bootstrap_failed_to_start(&e));
+            }
+            return false;
+        }
     };
-    if let Err(e) = &result {
-        tracing::error!("Could not start: {e}");
-        dialogs::error(&strings::bootstrap_failed_to_start(e));
+    match start(&handle) {
+        Ok(Some(agent)) => agent.run(handle, inbox),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!("Could not start: {e}");
+            thread::spawn(move || {
+                dialogs::error(&strings::bootstrap_failed_to_start(&e));
+                handle.quit();
+            });
+            // Ends with the message, or at a `--quit` while it shows.
+            inbox.wait_for_quit();
+            return false;
+        }
     }
-    result.is_ok()
+    true
 }
 
-/// The agent itself, from the first file it reads to the end of the last print.
-fn serve(handle: UiHandle, inbox: Inbox) -> Result<(), String> {
+/// Makes this process the running copy. `None` when another one runs, which then got the request of this launch.
+fn take_slot(hidden: bool, handle: &UiHandle) -> Result<Option<Guard>, String> {
+    // Before the request below: the running copy needs it to open its panel in front.
+    dialogs::share_foreground();
+    let slot = Slot::new(APP_ID);
+    // Windows starting a second copy must not open the panel of the first.
+    let request = if hidden { "ping" } else { "show" };
+    let mut unanswered = false;
+    loop {
+        let requests = handle.clone();
+        match slot.claim(request, move |request| answer(request, &requests)) {
+            Claim::First(guard) => return Ok(Some(guard)),
+            Claim::Running(reply) => match quitting_pid(&reply) {
+                None => return Ok(None),
+                // Its place is free now.
+                Some(pid) if ended(pid, QUIT_LIMIT) => {}
+                Some(_) => return Err(strings::already_running().into()),
+            },
+            // A copy that ends during the claim leaves it unanswered: try once more.
+            Claim::Unanswered if !unanswered => unanswered = true,
+            Claim::Unanswered => return Err(strings::already_running().into()),
+            _ => return Ok(None),
+        }
+    }
+}
+
+/// The parts of the agent that run until it quits.
+struct Agent {
+    tray: Option<Tray>,
+    services: Services,
+    /// Taken out to be stopped, whoever else still refers to it.
+    server: Arc<Mutex<Option<Server>>>,
+    watcher: Watcher,
+}
+
+/// Starts everything but the panel. `None` when the setup of an update takes over.
+fn start(handle: &UiHandle) -> Result<Option<Agent>, String> {
     let paths = Paths::app();
     let restricted = paths.ensure_layout().map_err(|e| format!("{}: {e}", paths.root.display()))?;
     let exe = env::current_exe().map_err(|e| e.to_string())?;
@@ -143,17 +212,17 @@ fn serve(handle: UiHandle, inbox: Inbox) -> Result<(), String> {
     let feed = Feed::app();
     if apply_pending_at_startup(&feed, &store) {
         tracing::info!("Leaving the place to the setup of the update");
-        return Ok(());
+        return Ok(None);
     }
     paths::clean_orphan_pdfs(&env::temp_dir());
     let cert = cert::ensure(&paths)?;
-    let tray = app::tray(&handle);
+    let tray = app::tray(handle);
     store.on_save({
         let handle = handle.clone();
         move |config| handle.config_saved(config)
     });
 
-    let jobs = jobs(&options, &handle);
+    let jobs = jobs(&options, handle);
     let rpc = Rpc {
         pairing: Pairing::new(store.clone(), Arc::new(DialogPairingUi), options.pairing_refusal_cooldown, options.pairing_prompt_timeout),
         printers: Arc::new(printers::Spooler),
@@ -166,8 +235,9 @@ fn serve(handle: UiHandle, inbox: Inbox) -> Result<(), String> {
         max_connections: options.max_active_connections,
         allow_insecure_origins: options.allow_insecure_origins,
     };
-    let server = Arc::new(Server::start(config, &cert, Arc::new(rpc), store.clone())?);
+    let server = Server::start(config, &cert, Arc::new(rpc), store.clone())?;
     let port = server.port;
+    let server = Arc::new(Mutex::new(Some(server)));
     tracing::info!("Listening on wss://127.0.0.1:{port}");
     thread::spawn({
         let store = store.clone();
@@ -177,7 +247,9 @@ fn serve(handle: UiHandle, inbox: Inbox) -> Result<(), String> {
     let watcher = printers::watch(printers::snapshot, Duration::from_secs(2), {
         let (server, handle) = (server.clone(), handle.clone());
         move || {
-            server.broadcast_to_paired("printers.changed", json!({}));
+            if let Some(server) = &*server.lock().unwrap_or_else(PoisonError::into_inner) {
+                server.broadcast_to_paired("printers.changed", json!({}));
+            }
             handle.send(UiEvent::PrintersChanged);
         }
     });
@@ -196,35 +268,39 @@ fn serve(handle: UiHandle, inbox: Inbox) -> Result<(), String> {
     );
     updater.run_loop(options.update_initial_delay, options.update_check_interval);
 
-    let services = Services {
-        port,
-        jobs: jobs.clone(),
-        store,
-        updater,
-        logs: paths.logs(),
-    };
-    app::run(tray, handle, inbox, services);
+    let services = Services { port, jobs, store, updater, logs: paths.logs() };
+    Ok(Some(Agent { tray, services, server, watcher }))
+}
 
-    tracing::info!("Quitting");
-    drop(watcher);
-    // The watcher held the only other reference.
-    if let Some(server) = Arc::into_inner(server) {
-        server.stop(SERVER_STOP_LIMIT);
-    }
-    let start = Instant::now();
-    loop {
-        // Slept once in any case: the thread of the tray icon needs a moment to remove it.
-        thread::sleep(Duration::from_millis(100));
-        if !jobs.has_active() {
-            break;
+impl Agent {
+    /// Runs until the user quits, then until the last print ends.
+    fn run(self, handle: UiHandle, inbox: Inbox) {
+        let jobs = self.services.jobs.clone();
+        app::run(self.tray, handle, inbox, self.services);
+
+        tracing::info!("Quitting");
+        let watcher = self.watcher;
+        if !within(WATCHER_STOP_LIMIT, move || drop(watcher)) {
+            tracing::warn!("The spooler does not answer");
         }
-        if start.elapsed() >= PRINT_END_LIMIT {
-            tracing::warn!("Some prints did not end in time");
-            break;
+        let server = self.server.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(server) = server {
+            server.stop(SERVER_STOP_LIMIT);
         }
+        let start = Instant::now();
+        loop {
+            // Slept once in any case: the thread of the tray icon needs a moment to remove it.
+            thread::sleep(Duration::from_millis(100));
+            if !jobs.has_active() {
+                break;
+            }
+            if start.elapsed() >= PRINT_END_LIMIT {
+                tracing::warn!("Some prints did not end in time");
+                break;
+            }
+        }
+        tracing::info!("Stopped");
     }
-    tracing::info!("Stopped");
-    Ok(())
 }
 
 fn jobs(options: &Options, handle: &UiHandle) -> Arc<Jobs> {
@@ -245,7 +321,7 @@ fn jobs(options: &Options, handle: &UiHandle) -> Arc<Jobs> {
 fn log_to_file(paths: &Paths, level: &str) {
     let file = RollingFileAppender::builder().rotation(Rotation::DAILY).filename_prefix("printagent").filename_suffix("log").max_log_files(14).build(paths.logs());
     if let Ok(file) = file {
-        let _ = tracing_subscriber::fmt().with_max_level(log_level(level)).with_writer(file).try_init();
+        let _ = tracing_subscriber::fmt().with_max_level(log_level(level)).with_writer(file).log_internal_errors(false).try_init();
         // There is no console to read a panic on.
         panic::set_hook(Box::new(|info| tracing::error!("{info}")));
     }
@@ -277,6 +353,31 @@ mod tests {
         for other in ["--Quit", "-quit", "quit", "--quit=1", "--unregister ", "/unregister", "--start-hidden2", ""] {
             assert_eq!(parse(&[other]), Command::Run { hidden: false }, "{other}");
         }
+    }
+
+    #[test]
+    fn slot_replies() {
+        for request in ["show", "ping"] {
+            let running = reply(request, false, 1234).unwrap();
+            assert_eq!(quitting_pid(&running), None, "the launch leaves");
+            let quitting = reply(request, true, 1234).unwrap();
+            assert_eq!(quitting_pid(&quitting), Some(1234), "the launch waits, then starts");
+        }
+        for quitting in [false, true] {
+            assert_eq!(reply("quit", quitting, 1234).unwrap(), "1234");
+            assert_eq!(reply("other", quitting, 1234), None);
+        }
+        for text in ["", "quitting", "quitting ", "quitting x", "ok"] {
+            assert_eq!(quitting_pid(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_launch_answers_with_what_it_does() {
+        let (handle, _inbox) = UiHandle::new();
+        assert_eq!(answer("show", &handle), Some(process::id().to_string()));
+        assert_eq!(answer("quit", &handle), Some(process::id().to_string()));
+        assert!(quitting_pid(&answer("ping", &handle).unwrap()).is_some());
     }
 
     #[test]

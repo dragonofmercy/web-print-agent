@@ -1,5 +1,7 @@
 //! What the panel shows, and what each event changes in it. No window, no system call.
 
+use std::time::{Duration, Instant};
+
 use crate::config::Config;
 use crate::install::APP_ID;
 use crate::jobs::{JobRecord, JobStatus};
@@ -54,10 +56,44 @@ pub enum Click {
     InstallUpdate,
 }
 
+/// A listing that takes longer is given up.
+const LISTING_LIMIT: Duration = Duration::from_secs(30);
+
+/// The listing of the printers, one at a time unless it hangs.
+#[derive(Default)]
+pub struct Listing {
+    id: u64,
+    since: Option<Instant>,
+    /// The printers changed while they were being listed.
+    outdated: bool,
+}
+
+impl Listing {
+    /// The id of the listing to start. `None` while one runs, which is then followed by another.
+    pub fn begin(&mut self, now: Instant) -> Option<u64> {
+        self.outdated = self.since.is_some_and(|since| now.duration_since(since) < LISTING_LIMIT);
+        if self.outdated {
+            return None;
+        }
+        self.since = Some(now);
+        self.id += 1;
+        Some(self.id)
+    }
+
+    /// `None` for the late answer of a listing given up, else whether to list again.
+    pub fn end(&mut self, id: u64) -> Option<bool> {
+        if id != self.id || self.since.take().is_none() {
+            return None;
+        }
+        Some(std::mem::take(&mut self.outdated))
+    }
+}
+
 pub struct State {
     pub page: Page,
     /// A panel is open and not minimized.
     pub visible: bool,
+    pub focused: bool,
     pub update: UpdateState,
     /// The user asked for the installation and nothing answered yet.
     pub installing: bool,
@@ -76,6 +112,7 @@ impl State {
         Self {
             page: Page::Status,
             visible: false,
+            focused: false,
             update: UpdateState::Idle,
             installing: false,
             install_failed: false,
@@ -101,10 +138,17 @@ impl State {
                 self.install_failed = self.installing && update == UpdateState::Failed;
                 self.installing = false;
                 self.update = update;
-                // An open panel shows the answer by itself.
-                if self.visible { None } else { self.update_toast().map(Effect::Notify) }
+                let in_sight = self.visible && self.focused && self.page == Page::Status;
+                if in_sight { None } else { self.update_toast().map(Effect::Notify) }
             }
         }
+    }
+
+    /// Notes the state of the window. True when the user comes back to it: what changed outside the agent is then read again.
+    pub fn window_changed(&mut self, visible: bool, focused: bool) -> bool {
+        let back = (visible && !self.visible) || (focused && !self.focused);
+        (self.visible, self.focused) = (visible, focused);
+        back
     }
 
     fn update_toast(&self) -> Option<Toast> {
@@ -227,9 +271,56 @@ mod tests {
     }
 
     #[test]
-    fn an_update_answer_only_changes_an_open_panel() {
+    fn an_update_answer_that_is_in_sight_is_not_notified() {
+        for (page, visible, focused, notified) in [(Page::Status, true, true, false), (Page::Status, true, false, true), (Page::Status, false, true, true), (Page::Settings, true, true, true)] {
+            let mut state = state();
+            (state.page, state.visible, state.focused) = (page, visible, focused);
+            assert_eq!(update(&mut state, UpdateState::UpToDate).is_some(), notified, "{page:?} {visible} {focused}");
+        }
+    }
+
+    #[test]
+    fn coming_back_to_the_window_is_seen() {
         let mut state = state();
-        state.visible = true;
+        // Visible, focused, back
+        for (visible, focused, back) in [
+            (true, false, true),
+            (true, false, false),
+            (true, true, true),
+            (true, true, false),
+            (true, false, false),
+            (false, false, false),
+            (true, false, true),
+            (true, true, true),
+        ] {
+            assert_eq!(state.window_changed(visible, focused), back);
+            assert_eq!((state.visible, state.focused), (visible, focused));
+        }
+    }
+
+    #[test]
+    fn one_listing_at_a_time_unless_it_hangs() {
+        let start = Instant::now();
+        let mut listing = Listing::default();
+        let first = listing.begin(start).unwrap();
+        assert_eq!(listing.end(first), Some(false));
+
+        let second = listing.begin(start).unwrap();
+        assert_eq!(listing.begin(start), None);
+        assert_eq!(listing.end(second), Some(true), "asked again meanwhile");
+
+        let hung = listing.begin(start).unwrap();
+        assert_eq!(listing.begin(start + LISTING_LIMIT / 2), None);
+        let next = listing.begin(start + LISTING_LIMIT).unwrap();
+        assert_eq!(listing.end(hung), None, "a late answer is old");
+        assert_eq!(listing.end(next), Some(false));
+        assert_eq!(listing.end(next), None);
+    }
+
+    #[test]
+    fn an_update_answer_changes_a_panel_in_sight() {
+        let mut state = state();
+        (state.visible, state.focused) = (true, true);
         for answer in [UpdateState::Ready("9.9.9".into()), UpdateState::UpToDate, UpdateState::Failed, UpdateState::Busy] {
             assert_eq!(update(&mut state, answer.clone()), None);
             assert_eq!(state.update, answer);

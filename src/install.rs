@@ -5,7 +5,7 @@ use std::{env, fs, io};
 
 use fastframe_autostart::Autostart;
 use winreg::RegKey;
-use winreg::enums::HKEY_CURRENT_USER;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
 use crate::config::{Config, ConfigStore};
 use crate::paths::{Paths, delete_tree, update_cache};
@@ -34,18 +34,20 @@ pub fn autostart() -> Autostart {
 
 /// Removes the start with Windows and what Windows keeps to show the notifications.
 pub fn remove_registrations() {
-    if let Err(e) = autostart().set(None) {
-        tracing::warn!("Could not remove the start with Windows: {e}");
-    }
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let delete_value = |key: &str| user.open_subkey_with_flags(key, KEY_SET_VALUE)?.delete_value(APP_ID);
+    // Each on its own: `Autostart::set` leaves the second value when it cannot remove the first.
     let removals = [
-        ("registry key", RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))),
-        ("logo", fs::remove_file(update_cache().with_file_name("notification-logo.png"))),
+        ("start with Windows", delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run")),
+        ("Task Manager setting of the start", delete_value(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")),
+        ("notification registry key", user.delete_subkey_all(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))),
+        ("notification logo", fs::remove_file(update_cache().with_file_name("notification-logo.png"))),
     ];
     for (what, removal) in removals {
         if let Err(e) = removal
             && e.kind() != io::ErrorKind::NotFound
         {
-            tracing::warn!("Could not remove the {what} of the notifications: {e}");
+            tracing::warn!("Could not remove the {what}: {e}");
         }
     }
 }

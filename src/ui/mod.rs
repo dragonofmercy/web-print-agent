@@ -6,3 +6,4 @@ mod look;
 mod panel;
 pub mod state;
 mod time;
+pub mod worker;

@@ -44,7 +44,6 @@ enum Removal {
 pub struct Panel {
     app: Held<App>,
     recovery_checked: bool,
-    focused: bool,
     removal: Removal,
     confirm_open: bool,
     about_open: bool,
@@ -55,7 +54,7 @@ impl Panel {
         let ctx = &cc.egui_ctx;
         let mut app = lease.take(ctx);
         app.show = false;
-        app.state.visible = true;
+        app.state.window_changed(true, true);
         app.refresh();
 
         // Follows the light or dark theme of Windows.
@@ -68,7 +67,6 @@ impl Panel {
         Self {
             app,
             recovery_checked: false,
-            focused: false,
             removal: Removal::All,
             confirm_open: false,
             about_open: false,
@@ -115,17 +113,15 @@ impl eframe::App for Panel {
         }
         let app = &mut *self.app;
         app.geometry.remember(ctx);
-        app.state.visible = ctx.input(|input| input.viewport().minimized != Some(true));
+        // Before the events, whose notifications depend on it. Windows' own settings may have changed in the meantime.
+        let (visible, focused) = ctx.input(|input| (input.viewport().minimized != Some(true), input.focused));
+        if app.state.window_changed(visible, focused) {
+            app.refresh();
+        }
         app.poll();
         if app.quitting {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
-        // Windows' own settings may have changed while another window was in use.
-        let focused = ctx.input(|input| input.focused);
-        if focused && !self.focused {
-            app.refresh();
-        }
-        self.focused = focused;
         // eframe shows the window only after its first frame, so focus waits for the next ones.
         let opening = ctx.cumulative_frame_nr() < 3;
         if opening {

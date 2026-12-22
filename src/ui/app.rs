@@ -6,8 +6,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use eframe::{NativeOptions, Renderer};
 use egui::{IconData, ViewportBuilder};
@@ -20,8 +22,9 @@ use fastframe_ui::TableState;
 
 use super::dialogs;
 use super::panel::{Panel, fonts};
-use super::state::{Click, Effect, Page, State, Toast};
+use super::state::{Click, Effect, Listing, Page, State, Toast};
 pub use super::state::{UiEvent, UpdateState};
+use super::worker::{Changes, guard};
 use crate::config::{Config, ConfigStore};
 use crate::conn::Connection;
 use crate::install::{APP_ID, autostart};
@@ -31,6 +34,8 @@ use crate::strings;
 use crate::sumatra::PrintOptions;
 use crate::updates::{UpdateUi, Updater};
 
+/// Enough for a few settings, which are small files and registry values.
+const CHANGES_LIMIT: Duration = Duration::from_secs(2);
 const TEST_PAGE: &[u8] = include_bytes!("../../assets/test-page.pdf");
 
 enum Message {
@@ -39,7 +44,8 @@ enum Message {
     Quit,
     InstallUpdate,
     Config(Config),
-    Printers(Vec<Printer>),
+    /// The id of the listing, and nothing when it failed.
+    Printers(u64, Option<Vec<Printer>>),
     /// The agent starts with Windows.
     Autostart(bool),
 }
@@ -49,13 +55,21 @@ enum Message {
 pub struct UiHandle {
     messages: Sender<Message>,
     waker: Waker,
+    quitting: Arc<AtomicBool>,
 }
 
 impl UiHandle {
     /// The receiver goes to `run`, which handles what was sent before it too.
     pub fn new() -> (Self, Inbox) {
         let (messages, inbox) = mpsc::channel();
-        (Self { messages, waker: Waker::default() }, Inbox(inbox))
+        (
+            Self {
+                messages,
+                waker: Waker::default(),
+                quitting: Arc::default(),
+            },
+            Inbox(inbox),
+        )
     }
 
     fn post(&self, message: Message) {
@@ -72,7 +86,13 @@ impl UiHandle {
         self.post(Message::Show);
     }
 
+    /// The agent quits, or is about to.
+    pub fn is_quitting(&self) -> bool {
+        self.quitting.load(Ordering::SeqCst)
+    }
+
     pub fn quit(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
         self.post(Message::Quit);
     }
 
@@ -100,6 +120,13 @@ impl UpdateUi for UiHandle {
 }
 
 pub struct Inbox(Receiver<Message>);
+
+impl Inbox {
+    /// Drops everything until the agent is asked to quit.
+    pub fn wait_for_quit(&self) {
+        while !matches!(self.0.recv(), Ok(Message::Quit) | Err(_)) {}
+    }
+}
 
 /// The parts of the agent that the panel acts on.
 pub struct Services {
@@ -182,16 +209,14 @@ pub(super) struct App {
     handle: UiHandle,
     inbox: Inbox,
     pub(super) services: Services,
-    /// Runs the changes one by one, in the order of the clicks.
-    changes: Sender<Box<dyn FnOnce() + Send>>,
+    /// In the order of the clicks.
+    changes: Changes,
     test_connection: Arc<Connection>,
     notifier: Option<toast::Client>,
     /// By key, kept so that their clicks still reach the app.
     toasts: HashMap<&'static str, toast::Handle>,
     pub(super) state: State,
-    loading_printers: bool,
-    /// The printers changed while they were being listed.
-    printers_outdated: bool,
+    listing: Listing,
     /// The user asked for the panel.
     pub(super) show: bool,
     pub(super) quitting: bool,
@@ -201,22 +226,19 @@ pub(super) struct App {
 
 impl App {
     fn new(tray: Option<Tray>, handle: UiHandle, inbox: Inbox, services: Services) -> Self {
-        let (changes, queued) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
-        thread::spawn(move || queued.into_iter().for_each(|change| change()));
         let identity = toast::App::new(APP_ID, strings::APP_NAME).logo(include_bytes!(concat!(env!("OUT_DIR"), "/logo.png")), [0x25, 0x63, 0xeb]);
         Self {
             tray,
             handle,
             inbox,
-            changes,
+            changes: Changes::spawn(),
             // Nobody reads its events: the panel gets them from the queue.
             test_connection: Connection::new(APP_ID.into(), true).0,
             notifier: toast::Client::new(identity).inspect_err(|e| tracing::warn!("No notifications: {e}")).ok(),
             toasts: HashMap::new(),
             state: State::new(services.store.load()),
             services,
-            loading_printers: false,
-            printers_outdated: false,
+            listing: Listing::default(),
             show: false,
             quitting: false,
             geometry: Geometry::default(),
@@ -235,7 +257,7 @@ impl App {
                     self.check_updates();
                 }
                 Event::Menu("logs") => self.open_logs(),
-                Event::Menu("quit") => self.quitting = true,
+                Event::Menu("quit") => self.handle.quit(),
                 _ => {}
             }
         }
@@ -256,10 +278,11 @@ impl App {
             Message::Quit => self.quitting = true,
             Message::InstallUpdate => self.install_update(),
             Message::Config(config) => self.state.config = config,
-            Message::Printers(printers) => {
-                self.state.printers = Some(printers);
-                self.loading_printers = false;
-                if self.printers_outdated {
+            Message::Printers(id, printers) => {
+                let Some(outdated) = self.listing.end(id) else { return };
+                // A failed listing keeps the last one.
+                self.state.printers = printers.or(self.state.printers.take()).or(Some(Vec::new()));
+                if outdated {
                     self.load_printers();
                 }
             }
@@ -290,24 +313,30 @@ impl App {
     pub(super) fn check_updates(&mut self) {
         if self.state.begin_check() {
             let updater = self.services.updater.clone();
-            thread::spawn(move || updater.check(true));
+            self.update_in_background(move || updater.check(true));
         }
     }
 
     pub(super) fn install_update(&mut self) {
         if self.state.begin_install() {
             let updater = self.services.updater.clone();
-            thread::spawn(move || updater.install_now());
+            self.update_in_background(move || updater.install_now());
         }
+    }
+
+    fn update_in_background(&self, work: impl FnOnce() + Send + 'static) {
+        let handle = self.handle.clone();
+        thread::spawn(move || guard(work, || handle.failed()));
     }
 
     pub(super) fn open_logs(&self) {
         let logs = self.services.logs.clone();
-        self.change(move || {
+        let open = move || {
             if let Err(e) = Command::new("explorer").arg(&logs).spawn() {
                 tracing::warn!("Could not open {}: {e}", logs.display());
             }
-        });
+        };
+        self.changes.push(open, || {});
     }
 
     /// Reads again what the page shows and what can change outside the agent.
@@ -317,18 +346,16 @@ impl App {
             Page::Printers => self.load_printers(),
             Page::Settings => {
                 let handle = self.handle.clone();
-                self.change(move || handle.post(Message::Autostart(autostart().state().start().is_some())));
+                self.change(Message::Autostart(false), move || handle.post(Message::Autostart(autostart().state().start().is_some())));
             }
         }
     }
 
     /// On its own thread: a network printer may take long to answer.
     fn load_printers(&mut self) {
-        self.printers_outdated = self.loading_printers;
-        if !self.loading_printers {
-            self.loading_printers = true;
+        if let Some(id) = self.listing.begin(Instant::now()) {
             let handle = self.handle.clone();
-            thread::spawn(move || handle.post(Message::Printers(Spooler.list())));
+            thread::spawn(move || guard(|| handle.post(Message::Printers(id, Some(Spooler.list()))), || handle.post(Message::Printers(id, None))));
         }
     }
 
@@ -336,16 +363,20 @@ impl App {
     pub(super) fn print_test_page(&self, printer: String) {
         let (jobs, connection, handle) = (self.services.jobs.clone(), self.test_connection.clone(), self.handle.clone());
         thread::spawn(move || {
-            if let Err(e) = jobs.submit(&printer, TEST_PAGE, PrintOptions::default(), &connection) {
-                handle.send(UiEvent::JobFailed { printer, error: e.message });
-            }
+            let failed = |error| handle.send(UiEvent::JobFailed { printer: printer.clone(), error });
+            let print = || {
+                if let Err(e) = jobs.submit(&printer, TEST_PAGE, PrintOptions::default(), &connection) {
+                    failed(e.message);
+                }
+            };
+            guard(print, || failed("Print job failed".into()));
         });
     }
 
     pub(super) fn set_autostart(&mut self, on: bool) {
-        self.state.autostart = Some(on);
+        let previous = Message::Autostart(self.state.autostart.replace(on).unwrap_or(false));
         let handle = self.handle.clone();
-        self.change(move || {
+        self.change(previous, move || {
             let autostart = autostart();
             let state = autostart.set(on.then_some(Start::Hidden)).unwrap_or_else(|e| {
                 tracing::error!("Could not change the start with Windows: {e}");
@@ -357,8 +388,8 @@ impl App {
     }
 
     pub(super) fn set_auto_update(&mut self, on: bool) {
-        self.state.config.auto_update = on;
         self.save(move |config| config.auto_update = on);
+        self.state.config.auto_update = on;
     }
 
     /// Takes effect at once, also for a page that is connected.
@@ -373,7 +404,7 @@ impl App {
     /// The store sends the saved config back to the panel.
     fn save(&self, edit: impl FnOnce(&mut Config) + Send + 'static) {
         let (store, handle) = (self.services.store.clone(), self.handle.clone());
-        self.change(move || {
+        self.change(Message::Config(self.state.config.clone()), move || {
             if let Err(e) = store.update(edit) {
                 tracing::error!("Could not save the configuration: {e}");
                 show_error(strings::save_failed().into());
@@ -382,8 +413,10 @@ impl App {
         });
     }
 
-    fn change(&self, change: impl FnOnce() + Send + 'static) {
-        let _ = self.changes.send(Box::new(change));
+    /// Runs `change` after the ones before it. A panic sends `previous`, which corrects what the panel shows.
+    fn change(&self, previous: Message, change: impl FnOnce() + Send + 'static) {
+        let handle = self.handle.clone();
+        self.changes.push(change, move || handle.post(previous));
     }
 }
 
@@ -394,7 +427,7 @@ impl Resident for App {
 
     fn window_gone(&mut self) {
         self.show = false;
-        self.state.visible = false;
+        self.state.window_changed(false, false);
     }
 
     fn headless_frame(&mut self, _: &egui::Context) -> Headless {
@@ -412,6 +445,30 @@ impl Resident for App {
         true
     }
 
-    /// The shell drops the app next, which removes the tray icon.
-    fn shutdown(&mut self) {}
+    fn shutdown(&mut self) {
+        // Removes the icon.
+        self.tray = None;
+        if !self.changes.finish(CHANGES_LIMIT) {
+            tracing::warn!("Some settings were not saved in time");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waiting_for_quit_drops_the_other_requests() {
+        let (handle, inbox) = UiHandle::new();
+        handle.show();
+        handle.send(UiEvent::JobsChanged);
+        assert!(!handle.is_quitting());
+        let quitting = handle.clone();
+        handle.quit();
+        assert!(quitting.is_quitting());
+        handle.show();
+        inbox.wait_for_quit();
+        assert!(matches!(inbox.0.try_recv(), Ok(Message::Show)), "the wait ends at the request to quit");
+    }
 }

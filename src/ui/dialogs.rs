@@ -49,7 +49,8 @@ impl PairingUi for DialogPairingUi {
             pszContent: PCWSTR(message.as_ptr()),
             cButtons: buttons.len() as u32,
             pButtons: buttons.as_ptr(),
-            nDefaultButton: ALLOW,
+            // A stray Enter must not approve a site.
+            nDefaultButton: REFUSE,
             pfCallback: Some(pairing_event),
             lpCallbackData: isize::try_from(timeout.as_millis()).unwrap_or(isize::MAX),
             ..Default::default()
