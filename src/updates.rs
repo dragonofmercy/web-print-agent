@@ -14,6 +14,7 @@ use crate::config::ConfigStore;
 use crate::{feed, install, paths, server};
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const MAX_SETUP_BYTES: u64 = 200 * 1024 * 1024;
 
 /// Called from worker threads.
 pub trait UpdateUi: Send + Sync {
@@ -54,17 +55,29 @@ impl Source {
     /// The setup at `url`.
     fn open(&self, url: &str) -> Result<Box<dyn Read>, String> {
         match self {
-            Source::Web(agent) => Ok(Box::new(agent.get(url).call().map_err(|e| e.to_string())?.into_body().into_reader())),
+            Source::Web(agent) => Ok(Box::new(setup_reader(agent.get(url).call().map_err(|e| e.to_string())?.into_body()))),
             Source::Folder(dir) => Ok(Box::new(File::open(dir.join(url.rsplit('/').next().unwrap_or(url))).map_err(|e| e.to_string())?)),
         }
     }
+}
+
+/// The body of a setup download, an error past the limit.
+fn setup_reader(body: ureq::Body) -> ureq::BodyReader<'static> {
+    body.into_with_config().limit(MAX_SETUP_BYTES).reader()
 }
 
 /// ureq has no timeout by default; a per-read limit ends a stalled download without capping a slow but progressing one.
 fn web_agent() -> ureq::Agent {
     let ten = Some(Duration::from_secs(10));
     let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(server::crypto()).build();
-    ureq::Agent::config_builder().tls_config(tls).timeout_resolve(ten).timeout_connect(ten).timeout_per_read(Some(Duration::from_secs(30))).build().into()
+    ureq::Agent::config_builder()
+        .https_only(true)
+        .tls_config(tls)
+        .timeout_resolve(ten)
+        .timeout_connect(ten)
+        .timeout_per_read(Some(Duration::from_secs(30)))
+        .build()
+        .into()
 }
 
 /// Version of `name` when it is exactly a setup file name.
@@ -111,7 +124,7 @@ impl Feed {
     }
 
     /// Streams the setup into `part`, checks the whole file, then gives it its final name.
-    fn fetch(&self, download: &feed::Download, part: &Path, setup: &Path) -> Result<(), String> {
+    fn fetch(&self, download: &feed::Download, version: &str, part: &Path, setup: &Path) -> Result<(), String> {
         let mut reader = self.source.open(&download.url)?;
         let mut file = File::create(part).map_err(|e| e.to_string())?;
         io::copy(&mut reader, &mut file).map_err(|e| e.to_string())?;
@@ -119,7 +132,7 @@ impl Feed {
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
         let data = fs::read(part).map_err(|e| e.to_string())?;
-        feed::verify(&data, &download.signature, self.public_key).map_err(|e| format!("invalid update signature: {e}"))?;
+        feed::verify(&data, &download.signature, self.public_key, &feed::setup_name(version)).map_err(|e| format!("invalid update signature: {e}"))?;
         fs::rename(part, setup).map_err(|e| e.to_string())
     }
 
@@ -150,7 +163,7 @@ impl UpdateClient for Feed {
         if !setup.exists() {
             fs::create_dir_all(&self.cache).map_err(|e| e.to_string())?;
             let part = setup.with_extension("exe.part");
-            self.fetch(&download, &part, &setup).inspect_err(|_| {
+            self.fetch(&download, &latest.version, &part, &setup).inspect_err(|_| {
                 let _ = fs::remove_file(&part);
             })?;
         }
@@ -215,6 +228,10 @@ impl Updater {
 
     /// Starts the staged setup, then quits. Refused while a job prints.
     pub fn install_now(&self) {
+        if !self.client.installed() {
+            tracing::warn!("Update not started: this copy is not installed");
+            return self.ui.failed();
+        }
         let mut applied = lock(&self.applied);
         if *applied {
             return;
@@ -289,6 +306,7 @@ mod tests {
         let t = config.timeouts();
         assert_eq!((t.resolve, t.connect), (Some(Duration::from_secs(10)), Some(Duration::from_secs(10))));
         assert_eq!(config.timeout_per_read(), Some(Duration::from_secs(30)));
+        assert!(config.https_only());
         // A total budget would cut a large setup on a slow line.
         assert_eq!((t.global, t.per_call, t.recv_body), (None, None, None));
     }
@@ -301,6 +319,13 @@ mod tests {
         // Without a provider ureq panics instead of returning an error.
         assert!(web_agent().get(url).config().proxy(None).build().call().is_err());
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_setup_download_is_capped() {
+        // Bounded, so that a missing cap fails the test instead of hanging it.
+        let endless = io::repeat(0).take(MAX_SETUP_BYTES + 1);
+        assert!(io::copy(&mut setup_reader(ureq::Body::builder().reader(endless)), &mut io::sink()).is_err());
     }
 
     fn names(dir: &Path) -> Vec<String> {
@@ -378,6 +403,13 @@ mod tests {
     fn a_setup_signed_with_another_key_is_not_staged() {
         let mut r = feed_rig("99.0.0", Some(TEST_PAYLOAD));
         r.feed.public_key = feed::PUBLIC_KEY;
+        assert!(r.feed.stage_latest().is_err());
+        assert!(names(&r.feed.cache).is_empty());
+    }
+
+    #[test]
+    fn an_old_signed_setup_announced_as_newer_is_not_staged() {
+        let r = feed_rig("100.0.0", Some(TEST_PAYLOAD));
         assert!(r.feed.stage_latest().is_err());
         assert!(names(&r.feed.cache).is_empty());
     }
@@ -644,6 +676,16 @@ mod tests {
         r.updater.install_now();
         assert_eq!(r.client.applied().len(), 2);
         assert_eq!(r.quits.load(SeqCst), 1);
+    }
+
+    #[test]
+    fn install_on_a_copy_that_is_not_installed_fails() {
+        let r = rig(fake(Ok(Some("0.3.0"))));
+        r.client.installed.store(false, SeqCst);
+        r.updater.install_now();
+        assert_eq!(r.ui.take(), ["failed"]);
+        assert!(r.client.applied().is_empty());
+        assert_eq!(r.quits.load(SeqCst), 0);
     }
 
     #[test]

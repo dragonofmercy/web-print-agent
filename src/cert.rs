@@ -29,15 +29,16 @@ const RENEW_DAYS: u64 = 30;
 /// The saved certificate, or a new one when it is missing, unusable or about to expire.
 pub fn ensure(paths: &Paths) -> Result<Cert, String> {
     match read(paths) {
+        Ok((_, validity)) if validity.start > unix_now() => tracing::warn!("The certificate is not valid yet, creating one"),
         Ok((cert, validity)) if validity.end > unix_now() + RENEW_DAYS * DAY => return Ok(cert),
         Ok(_) => tracing::info!("Renewing the certificate, which expires in less than {RENEW_DAYS} days"),
         Err(e) => tracing::warn!("No usable certificate, creating one: {e}"),
     }
-    create(paths, VALID_DAYS)
+    create(paths, unix_now(), VALID_DAYS)
 }
 
-fn create(paths: &Paths, valid_days: u64) -> Result<Cert, String> {
-    let (cert_der, key_der) = generate(valid_days).map_err(|e| format!("Could not create the certificate: {e}"))?;
+fn create(paths: &Paths, now: u64, valid_days: u64) -> Result<Cert, String> {
+    let (cert_der, key_der) = generate(now, valid_days).map_err(|e| format!("Could not create the certificate: {e}"))?;
     let key = protect(&key_der).map_err(|e| format!("Could not encrypt the private key: {e}"))?;
     for (path, bytes) in [(paths.key(), &key), (paths.cert(), &cert_der)] {
         fs::write(&path, bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
@@ -46,7 +47,7 @@ fn create(paths: &Paths, valid_days: u64) -> Result<Cert, String> {
 }
 
 /// Certificate and PKCS#8 key.
-fn generate(valid_days: u64) -> Result<(Vec<u8>, Vec<u8>), rcgen::Error> {
+fn generate(now: u64, valid_days: u64) -> Result<(Vec<u8>, Vec<u8>), rcgen::Error> {
     let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
     let mut params = CertificateParams::new(["localhost".into(), "127.0.0.1".into()])?;
     params.distinguished_name = DistinguishedName::new();
@@ -54,7 +55,7 @@ fn generate(valid_days: u64) -> Result<(Vec<u8>, Vec<u8>), rcgen::Error> {
     params.is_ca = IsCa::ExplicitNoCa;
     params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    let now = rcgen::date_time_ymd(1970, 1, 1) + Duration::from_secs(unix_now());
+    let now = rcgen::date_time_ymd(1970, 1, 1) + Duration::from_secs(now);
     params.not_before = now - Duration::from_secs(DAY);
     params.not_after = now + Duration::from_secs(valid_days * DAY);
     Ok((params.self_signed(&key)?.der().to_vec(), key.serialize_der()))
@@ -253,10 +254,11 @@ pub fn sync_trust(cert: &Cert, store: &ConfigStore, trust: &dyn Fn(&[u8]) -> Res
         c.stale_cert_thumbprints.retain(|t| *t != cert.thumbprint);
         c.stale_cert_thumbprints.clone()
     });
-    let mut removed = stale.unwrap_or_else(|e| {
-        tracing::error!("Could not save the certificate thumbprint: {e}");
-        Vec::new()
-    });
+    let mut removed = match stale {
+        Ok(stale) => stale,
+        // Trusted without a record, it would outlive the uninstallation. The next start tries again.
+        Err(e) => return tracing::error!("Certificate not trusted, its thumbprint could not be saved: {e}"),
+    };
     removed.retain(|thumbprint| untrust(thumbprint).inspect_err(|e| tracing::warn!("{e}")).is_ok());
     if !removed.is_empty()
         && let Err(e) = store.update(|c| c.stale_cert_thumbprints.retain(|t| !removed.contains(t)))
@@ -298,7 +300,7 @@ mod tests {
     #[test]
     fn certificate_is_valid_from_yesterday_for_395_days() {
         let (_dir, paths) = paths();
-        create(&paths, VALID_DAYS).unwrap();
+        create(&paths, unix_now(), VALID_DAYS).unwrap();
         let (_, validity) = read(&paths).unwrap();
         let now = unix_now();
         assert!((now - DAY - 60..=now - DAY).contains(&validity.start));
@@ -363,10 +365,19 @@ mod tests {
     #[test]
     fn certificate_is_renewed_under_30_days() {
         let (_dir, paths) = paths();
-        let long = create(&paths, 31).unwrap();
+        let long = create(&paths, unix_now(), 31).unwrap();
         assert_eq!(ensure(&paths).unwrap().thumbprint, long.thumbprint);
-        let short = create(&paths, 29).unwrap();
+        let short = create(&paths, unix_now(), 29).unwrap();
         assert_ne!(ensure(&paths).unwrap().thumbprint, short.thumbprint);
+    }
+
+    #[test]
+    fn certificate_that_is_not_valid_yet_is_replaced() {
+        let (_dir, paths) = paths();
+        let future = create(&paths, unix_now() + 2 * DAY, VALID_DAYS).unwrap();
+        let replaced = ensure(&paths).unwrap();
+        assert_ne!(replaced.thumbprint, future.thumbprint);
+        assert_eq!(ensure(&paths).unwrap().thumbprint, replaced.thumbprint);
     }
 
     #[test]
@@ -459,6 +470,19 @@ mod tests {
         sync(&store, "A", Err("refused".into()), &[]);
         assert_eq!(store.load().cert_thumbprint.as_deref(), Some("A"));
         assert_eq!(sync(&store, "A", Ok(()), &[]), ["trust A"]);
+    }
+
+    #[test]
+    fn sync_trust_touches_nothing_when_the_record_cannot_be_saved() {
+        let (dir, _) = paths();
+        // Reading a missing folder gives the defaults, writing to it fails.
+        let store = ConfigStore::new(dir.path().join("absent").join("config.json"));
+        let cert = Cert {
+            cert_der: Vec::new(),
+            key_der: Vec::new(),
+            thumbprint: "A".into(),
+        };
+        sync_trust(&cert, &store, &|_| panic!("trust"), &|_| panic!("untrust"));
     }
 
     #[test]

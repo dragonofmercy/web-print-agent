@@ -40,13 +40,20 @@ impl ConfigStore {
     }
 
     pub fn load(&self) -> Config {
+        self.try_load().unwrap_or_else(|e| {
+            tracing::warn!("{e}, using the default configuration");
+            Config::default()
+        })
+    }
+
+    /// The error is a file that exists but cannot be read or parsed.
+    pub fn try_load(&self) -> Result<Config, String> {
         let _guard = self.guard();
         match self.read() {
-            Ok(Ok(config)) => return config,
-            Ok(Err(e)) => tracing::warn!("Invalid {}, using the default configuration: {e}", self.path.display()),
-            Err(e) => tracing::warn!("Could not read {}, using the default configuration: {e}", self.path.display()),
+            Ok(Ok(config)) => Ok(config),
+            Ok(Err(e)) => Err(format!("Invalid {}: {e}", self.path.display())),
+            Err(e) => Err(format!("Could not read {}: {e}", self.path.display())),
         }
-        Config::default()
     }
 
     pub fn update<R>(&self, f: impl FnOnce(&mut Config) -> R) -> io::Result<R> {
@@ -120,6 +127,7 @@ mod tests {
         for content in [&b""[..], b"{\"AllowedOrigins\":[\"https://a", b"null", b"\xff\xfe"] {
             fs::write(&path, content).unwrap();
             assert_eq!(store.load(), Config::default());
+            assert_eq!(store.try_load().is_ok(), content.is_empty());
         }
     }
 

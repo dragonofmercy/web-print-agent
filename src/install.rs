@@ -6,7 +6,7 @@ use std::path::Path;
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
-use crate::config::ConfigStore;
+use crate::config::{Config, ConfigStore};
 use crate::paths::{Paths, delete_tree};
 
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrintAgent";
@@ -25,7 +25,10 @@ fn location_matches(location: &str, exe: &Path) -> bool {
 
 /// Removes the certificates from the trusted roots, then the data folder. A step that fails does not stop the others.
 pub fn unregister(paths: &Paths, untrust: &dyn Fn(&str) -> Result<(), String>) {
-    let config = ConfigStore::new(paths.config()).load();
+    let config = ConfigStore::new(paths.config()).try_load().unwrap_or_else(|e| {
+        tracing::error!("{e}. A certificate of PrintAgent may be left in the trusted roots");
+        Config::default()
+    });
     for thumbprint in config.cert_thumbprint.iter().chain(&config.stale_cert_thumbprints) {
         if let Err(e) = untrust(thumbprint) {
             tracing::warn!("{e}");
@@ -75,6 +78,16 @@ mod tests {
             Err("refused".into())
         });
         assert_eq!(*removed.borrow(), ["C", "A", "B"]);
+        assert!(!paths.root.exists());
+    }
+
+    #[test]
+    fn unregister_removes_the_folder_of_a_damaged_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("PrintAgent"));
+        std::fs::create_dir(&paths.root).unwrap();
+        std::fs::write(paths.config(), "{ not json").unwrap();
+        unregister(&paths, &|_| panic!("no thumbprint is known"));
         assert!(!paths.root.exists());
     }
 
