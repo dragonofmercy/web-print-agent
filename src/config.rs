@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
@@ -29,14 +29,26 @@ impl Default for Config {
     }
 }
 
+type Saved = Box<dyn Fn(&Config) + Send + Sync>;
+
 pub struct ConfigStore {
     path: PathBuf,
     lock: Mutex<()>,
+    saved: OnceLock<Saved>,
 }
 
 impl ConfigStore {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, lock: Mutex::new(()) }
+        Self {
+            path,
+            lock: Mutex::new(()),
+            saved: OnceLock::new(),
+        }
+    }
+
+    /// Calls `saved` after each write, in the order of the writes. It must not use the store. Only the first call counts.
+    pub fn on_save(&self, saved: impl Fn(&Config) + Send + Sync + 'static) {
+        let _ = self.saved.set(Box::new(saved));
     }
 
     pub fn load(&self) -> Config {
@@ -70,6 +82,9 @@ impl ConfigStore {
         };
         let result = f(&mut config);
         self.write(&config)?;
+        if let Some(saved) = self.saved.get() {
+            saved(&config);
+        }
         Ok(result)
     }
 
@@ -224,5 +239,19 @@ mod tests {
         for origin in ["https://APP.example.com", "https://app.example.com/", "https://app.example", "https://other.example.com"] {
             assert!(!store.is_origin_allowed(origin), "{origin}");
         }
+    }
+
+    #[test]
+    fn on_save_gets_every_saved_config_and_no_failed_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().join("config.json"));
+        let (sent, saved) = std::sync::mpsc::channel();
+        store.on_save(move |config| sent.send(config.auto_update).unwrap());
+        store.update(|c| c.auto_update = false).unwrap();
+        store.update(|c| c.auto_update = true).unwrap();
+        fs::remove_file(dir.path().join("config.json")).unwrap();
+        fs::create_dir(dir.path().join("config.json")).unwrap();
+        store.update(|c| c.auto_update = false).unwrap_err();
+        assert_eq!(saved.try_iter().collect::<Vec<_>>(), [false, true]);
     }
 }

@@ -1,13 +1,17 @@
 //! The installed copy: how it is recognized, and what it removes when it is uninstalled.
 
-use std::env;
 use std::path::Path;
+use std::{env, fs, io};
 
+use fastframe_autostart::Autostart;
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
 use crate::config::{Config, ConfigStore};
-use crate::paths::{Paths, delete_tree};
+use crate::paths::{Paths, delete_tree, update_cache};
+
+/// The name of the agent for the instance slot, the notifications and the `Run` value of Windows.
+pub const APP_ID: &str = "PrintAgent";
 
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrintAgent";
 
@@ -21,6 +25,29 @@ pub fn is_installed() -> bool {
 fn location_matches(location: &str, exe: &Path) -> bool {
     let location = location.strip_suffix('\\').unwrap_or(location);
     !location.is_empty() && exe.parent().and_then(Path::to_str).is_some_and(|dir| dir.eq_ignore_ascii_case(location))
+}
+
+/// The start of the agent with Windows. Its calls block on the registry.
+pub fn autostart() -> Autostart {
+    Autostart::new(APP_ID, APP_ID)
+}
+
+/// Removes the start with Windows and what Windows keeps to show the notifications.
+pub fn remove_registrations() {
+    if let Err(e) = autostart().set(None) {
+        tracing::warn!("Could not remove the start with Windows: {e}");
+    }
+    let removals = [
+        ("registry key", RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))),
+        ("logo", fs::remove_file(update_cache().with_file_name("notification-logo.png"))),
+    ];
+    for (what, removal) in removals {
+        if let Err(e) = removal
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!("Could not remove the {what} of the notifications: {e}");
+        }
+    }
 }
 
 /// Removes the certificates from the trusted roots, then the data folder. A step that fails does not stop the others.

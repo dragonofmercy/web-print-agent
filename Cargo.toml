@@ -14,6 +14,18 @@ path = "src/main.rs"
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
 base64 = "0.22.1"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+egui = "0.38"
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
+fastframe-autostart = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0", default-features = false }
+fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-instance = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-notifications = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-shell = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-tray = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-ui = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 hyper = { version = "1.13.0", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["service", "tokio"] }
 minisign-verify = "0.3.2"
@@ -24,13 +36,15 @@ socket2 = { version = "0.6.7", features = ["all"] }
 tokio = { version = "1.55.0", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 tracing = "0.1"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "tracing-log"] }
 # The version axum uses, to recognize its errors
 tungstenite = { version = "0.29.0", default-features = false }
 # No default features: they pull aws-lc-rs, the server already uses ring
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56.0"
 
 [dev-dependencies]
@@ -40,6 +54,7 @@ tokio = { version = "1.55.0", default-features = false, features = ["test-util"]
 tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
 
 [build-dependencies]
+ico = "0.5"
 winresource = "0.1"
 
 # Full debug info of the dependencies bloats target/

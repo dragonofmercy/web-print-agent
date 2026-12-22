@@ -1,3 +1,4 @@
+pub mod bootstrap;
 pub mod cert;
 pub mod config;
 pub mod conn;
@@ -14,4 +15,5 @@ pub mod rpc;
 pub mod server;
 pub mod strings;
 pub mod sumatra;
+pub mod ui;
 pub mod updates;
