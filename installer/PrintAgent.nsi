@@ -151,8 +151,10 @@ FunctionEnd
 
 ; Both also run in silent mode. Every abort of the section ends in .onInstFailed.
 Function .onInstSuccess
-  ; Without /RELAUNCH the finish page decides.
-  StrCpy $AgentClosed 0
+  ; Without /RELAUNCH the finish page decides. A silent setup has none, so it starts again the agent it closed.
+  ${IfNot} ${Silent}
+    StrCpy $AgentClosed 0
+  ${EndIf}
   Call Relaunch
 FunctionEnd
 
