@@ -206,9 +206,9 @@ pa.on('job.statusChanged', (event) => {
 })
 ```
 
-## Code signing
+## AI disclaimer
 
-Releases are not Authenticode-signed today. Signing through the [SignPath Foundation](https://signpath.org/) is planned: see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md), which also has the privacy policy. The updates have their own signature, described under [Updates](#updates).
+This application is developed with the help of [Claude Code](https://claude.com/claude-code), an AI coding assistant. I decide what gets built and review the changes, and every feature is tested by hand by me before it is released.
 
 ## Credits
 
