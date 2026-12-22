@@ -31,8 +31,26 @@ pa.on('job.statusChanged', (e) => {
 })
 ```
 
+## Print options
+
+All of them are optional.
+
+| Option        | Values |
+|---------------|--------|
+| `copies`      | A whole number, 1 by default. |
+| `paperSize`   | A name of `PrinterInfo.paperSizes`. |
+| `color`       | `true` by default, `false` prints in monochrome. |
+| `orientation` | `portrait`, `landscape`. |
+| `duplex`      | `none`, `long`, `short`. |
+| `bin`         | A name of `PrinterInfo.bins`, or the number of the tray. |
+| `pages`       | Pages and ranges, for example `1-3,5`. |
+| `scale`       | `fit`, `shrink`, `noscale` (real size, for labels). |
+
+`duplex`, `bin`, `pages`, `scale` and `PrinterInfo.bins` need agent 0.2.0 or later. An older agent ignores the four options, so check `agentVersion`, which `connect()` returns, when they matter. An invalid value is refused with code -32602.
+
 ## Behavior
 
 - The client tries `wss://127.0.0.1:8443..8447` until one accepts.
-- It calls `agent.hello` first; the agent may show a pairing prompt to the user. If approved, subsequent calls work; if refused, `connect()` rejects with `OriginNotAuthorized`.
-- Auto-reconnects with exponential backoff on disconnect.
+- It calls `agent.hello` first; the agent may show an authorization prompt to the user. If the user allows the site, `connect()` resolves; if not, it rejects with an `RpcError` of code -32000 (`OriginNotAuthorized`).
+- A request that gets no answer within `handshakeTimeoutMs` (30 seconds by default) rejects. The prompt stays open for 60 seconds, so pass a higher value to give the user all that time.
+- When the connection closes, the client connects again after 1 second. If it cannot reach the agent then, it stops trying: call `connect()` again.

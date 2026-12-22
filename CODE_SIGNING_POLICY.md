@@ -1,24 +1,31 @@
-# Code Signing Policy
+# Code signing policy
 
-Web Print Agent is code-signed using free code signing provided by [SignPath.io](https://about.signpath.io/), with a certificate issued by the [SignPath Foundation](https://signpath.org/).
+Releases of Web Print Agent are **not Authenticode-signed today**. Windows shows an unknown publisher for the setup and for `PrintAgent.exe`, SmartScreen can warn about them, and an antivirus can flag them by mistake.
 
-The signature lets Windows (SmartScreen) and end users verify that the installer and binaries they run were built from this repository's source code and were not tampered with after the build.
+Signing is planned with the free service of [SignPath.io](https://about.signpath.io/) and a certificate of the [SignPath Foundation](https://signpath.org/). This page describes what is in place now and what is planned.
 
-## What is signed
+## What is signed now
 
-Every public release on the [GitHub Releases page](https://github.com/dragonofmercy/web-print-agent/releases) is signed:
+- **The updates**, with [minisign](https://jedisct1.github.io/minisign/). Every setup on the [releases page](https://github.com/dragonofmercy/web-print-agent/releases) since 0.2.0 comes with a `.sig` file. The agent checks this signature before it installs an update, with the public key `PUBLIC_KEY` of `src/feed.rs`. Windows does not know this signature, so it does not change the warnings above. The private key is not in the repository.
+- **`SumatraPDF.exe`**, which the setup installs, keeps the Authenticode signature of its author.
 
-- `PrintAgent-win-Setup.exe` - the per-user installer
-- `PrintAgent.exe` - the tray agent
-- `Update.exe` - the Velopack updater stub
-- the `*.nupkg` packages of the update feed
+To check a downloaded setup by hand, use the public key of `src/feed.rs`:
 
-## Build and signing process
+```sh
+minisign -V -x PrintAgent-<version>-setup.exe.sig -m PrintAgent-<version>-setup.exe -P <public key>
+```
 
-- Binaries are built from source by a trusted build system (GitHub Actions) - never on a developer machine.
-- The release is packaged with [Velopack](https://velopack.io/) (`vpk pack`).
-- The resulting artifacts are submitted to SignPath.io, where **every signing request requires manual approval** by an authorized team member before the certificate is applied.
-- Signing happens per release; there is no automatic, unattended signing.
+The trusted comment must be `file:PrintAgent-<version>-setup.exe`.
+
+## What is planned
+
+These files will be Authenticode-signed in each release:
+
+- `PrintAgent-<version>-setup.exe`, the setup
+- `PrintAgent.exe`, the agent it installs
+- `Uninstall.exe`, the uninstaller it creates
+
+Today the maintainer builds the releases on their own machine with `Build-Release.ps1`. For signed releases, a build system (GitHub Actions) will build the files from the source of this repository and submit them to SignPath.io, where each signing request needs the manual approval of a team member.
 
 ## Project roles
 
@@ -26,12 +33,17 @@ Every public release on the [GitHub Releases page](https://github.com/dragonofme
 |------|---------|----------------|
 | Authors | [DragonOfMercy](https://github.com/dragonofmercy) | Write and commit source code |
 | Reviewers | [DragonOfMercy](https://github.com/dragonofmercy) | Review code changes before release |
-| Approvers | [DragonOfMercy](https://github.com/dragonofmercy) | Approve each signing request in SignPath |
+| Approvers | [DragonOfMercy](https://github.com/dragonofmercy) | Approve each signing request, once signing is in place |
 
-Web Print Agent is currently maintained by a single author; all roles are held by the maintainer. Access to both the source repository and the SignPath organization is protected by multi-factor authentication.
+Web Print Agent has a single maintainer, who holds all the roles.
 
 ## Privacy policy
 
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+Web Print Agent sends no telemetry, no statistics and no personal data. It connects to one remote service, GitHub, to look for updates:
 
-Web Print Agent runs entirely on the local machine. It exposes a `wss://` API bound to `127.0.0.1` only, and communicates exclusively with HTTPS web pages that the user has **explicitly authorized** through an on-screen pairing prompt. It does not collect, store, or transmit any telemetry, analytics, or personal data.
+- An installed copy reads `latest.json` from the releases of this repository 30 seconds after it starts, then every 6 hours, and downloads the setup of a newer version. GitHub sees the IP address of the computer, as for any download.
+- Turning off **Automatic updates** in the settings of the panel stops these requests. The agent then contacts GitHub only when the user clicks **Check for updates**.
+
+The agent listens on `127.0.0.1` only, so other computers cannot reach it. It talks to the web pages that the user has authorized in a prompt. An authorized page can read the list of the installed printers and print.
+
+The documents to print stay on the computer: each one is written to the temporary folder of the user, printed, then deleted. The panel lists the last prints (time, site, printer, result) without the document, and this list is lost when the agent quits.

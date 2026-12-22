@@ -1,60 +1,207 @@
-# PrintAgent -- Manual Smoke Test Checklist
+**Uninstall 0.1.x before installing 0.2.0.** Its uninstaller deletes `%APPDATA%\PrintAgent`, which 0.2.0 also uses, and both versions have the same entry (`Uninstall\PrintAgent`) in the installed apps of Windows. In the other order, uninstalling 0.1.x would delete the authorized sites and the certificate of 0.2.0.
 
-Run after each release build before tagging.
+# Manual test checklist
 
-## Prerequisites
+To follow by hand before a release. The commands are for PowerShell 7, from the root of the repository. Use the same window for the whole list, or run this block again in a new one:
 
-- [ ] `SumatraPDF.exe` placed at `build/agent/PrintAgent/Resources/SumatraPDF.exe`
-- [ ] `build.ps1` produced the following files in `installer/Output/`:
-  - `PrintAgentSetup.exe` -- the installer (Velopack Setup bootstrapper)
-  - `RELEASES` -- Velopack release feed (used for auto-update)
-  - `PrintAgent-X.Y.Z-full.nupkg` -- full update package
+```powershell
+$app   = "$env:LOCALAPPDATA\Programs\PrintAgent"
+$cache = "$env:LOCALAPPDATA\PrintAgent\updates"
+$data  = "$env:APPDATA\PrintAgent"
+$smoke = 'C:\Temp\PrintAgent\smoke'
+$feed  = "$smoke\feed"
+```
 
-## Fresh install
+For a later release, replace 0.2.0 and 0.2.1 by the version to test and the next one. The names of buttons and messages below are the English ones.
 
-- [ ] Run `PrintAgentSetup.exe` on a clean Windows machine (no UAC elevation required -- installs per-user under `%LOCALAPPDATA%\PrintAgent`)
-- [ ] First launch after install: UAC prompt for trusted root cert appears -> Accept
-- [ ] PrintAgent icon appears in the tray
-- [ ] `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\PrintAgent.lnk` does NOT exist (auto-start is disabled)
-- [ ] `%APPDATA%\PrintAgent\logs\printagent-YYYY-MM-DD.log` exists
-- [ ] `%APPDATA%\PrintAgent\printagent.pfx` exists
-- [ ] Open `https://app.example.com` (or local test page) using the standalone client
-- [ ] Pairing prompt appears with the correct origin
-- [ ] Click "Autoriser" -> origin saved to `config.json`
-- [ ] `getLocalPrinters()` returns >=1 printer (Microsoft Print to PDF)
-- [ ] `print({printerName: "Microsoft Print to PDF", pdfBase64: "..."})` produces a file in the user's Documents folder
-- [ ] WebSocket events `job.statusChanged` arrive in order: Submitted, Printing, Completed
-- [ ] Disconnect & reconnect -> origin remembered, no new prompt
+## Preparation
 
-## Refusal flow
+- [ ] 0.1.x is uninstalled, and `%APPDATA%\PrintAgent` and `%LOCALAPPDATA%\PrintAgent` are gone.
+- [ ] `.\Build-Release.ps1` ends without an error. `Releases\` holds the setup, its `.sig` and `latest.json`.
+- [ ] Keep the 0.2.0 setup for the update tests:
 
-- [ ] Visit a different test origin
-- [ ] Click "Refuser" -> WebSocket closes with OriginNotAuthorized
-- [ ] Reconnect within 5 minutes -> automatically refused without prompt
-- [ ] Wait 5 minutes -> prompt appears again
+  ```powershell
+  New-Item -ItemType Directory -Force $feed | Out-Null
+  Copy-Item Releases\PrintAgent-0.2.0-setup.exe $smoke
+  ```
 
-## Restart
+- [ ] `client\dist\index.html` (the demo page) is served over HTTPS, for example by a local vhost.
 
-- [ ] Reboot Windows -> PrintAgent does NOT start automatically (must be launched manually)
-- [ ] After manual launch, bound port preserved (`config.json.lastBoundPort`)
+## Installation
 
-## Uninstall
+- [ ] Run the setup. No administrator prompt. SmartScreen can warn about an unknown publisher: the setup is not signed.
+- [ ] Leave **Launch Web Print Agent** ticked on the last page. The tray icon appears, no panel opens.
+- [ ] Windows asks whether to trust a certificate for `localhost`. Answer Yes.
+- [ ] `$app` holds `PrintAgent.exe`, `SumatraPDF.exe`, `SUMATRAPDF-NOTICE.txt`, `THIRD-PARTY-NOTICES.md` and `Uninstall.exe`, and no `.new` file.
+- [ ] Web Print Agent 0.2.0 is in the installed apps of Windows and in the Start menu.
+- [ ] `$data` holds `config.json`, `cert.der`, `key.dpapi` and `logs\`.
+- [ ] `https://127.0.0.1:8443/` in a browser shows `PrintAgent` without a certificate warning.
 
-- [ ] Apps & features -> Uninstall PrintAgent (or run `PrintAgentSetup.exe --uninstall`)
-- [ ] Velopack OnBeforeUninstallFastCallback fires: running PrintAgent process killed
-- [ ] `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\PrintAgent.lnk` removed (legacy, in case an older version had created it)
-- [ ] Trusted root cert for CN=localhost removed from CurrentUser store
-- [ ] `%LOCALAPPDATA%\PrintAgent\` removed by Velopack
-- [ ] `%APPDATA%\PrintAgent\` removed (user data -- may be left intentionally by Velopack; verify behavior)
+## Panel and tray
 
-## Auto-update (manual)
+- [ ] A click on the tray icon opens the panel. Closing it leaves the icon.
+- [ ] With the panel closed, then minimized, a launch from the Start menu brings the panel to the front. Task Manager shows one `PrintAgent.exe`.
+- [ ] The four pages show the right content: address and version, printers, authorized sites, settings.
+- [ ] Change the light or dark theme of Windows with the panel open: the panel follows.
+- [ ] The tray menu has Open, Check for updates, Open logs and Quit, and each one works.
+- [ ] Two monitors with different scales (for example 100% and 150%): move the panel from one to the other. Text and icons stay sharp and the layout stays right. Close it and open it again on each monitor.
+- [ ] Remote Desktop: connect to this computer and open the panel. If it cannot be displayed, a Windows message says so and the agent still prints. Disconnect, then open the panel on the computer itself.
 
-Prereq: build two installers with different versions, e.g. `./build.ps1 -Version 0.1.2` then `./build.ps1 -Version 0.1.3`, and a GitHub release feed reachable at the configured `UpdateRepoUrl`.
+## Authorization
 
-1. Install the OLDER version (0.1.2) via its `PrintAgentSetup.exe`. Confirm the tray icon appears.
-2. Publish the NEWER version (0.1.3) `RELEASES` + `.nupkg` to the GitHub release.
-3. Tray menu -> "Check for updates...". Within a few seconds a Windows toast appears: "Update 0.1.3 is ready. Click to restart now."
-4. With NO print job running: click the toast. The agent restarts. Re-open About -> version reads 0.1.3.
-5. Busy path: install 0.1.2 again, start a long print job, publish 0.1.3, "Check for updates...", click the toast WHILE printing -> toast "A print job is running. The update will be applied later." The job finishes uninterrupted; the update applies on the next restart.
-6. Silent path: install 0.1.2, "Check for updates..." to stage 0.1.3, do NOT click, quit and relaunch the agent -> it starts on 0.1.3 (applied silently at boot).
-7. Kill switch: set `"AutoUpdate": false` in `%APPDATA%\PrintAgent\config.json`, relaunch, "Check for updates..." -> no check occurs (verify via logs: "Auto-update disabled by configuration.").
+- [ ] Open the demo page and click Connect. The prompt shows the right site, and Refuse is the default button.
+- [ ] Click Refuse. The page gets error -32000. Another connection within 5 minutes is refused without a prompt.
+- [ ] Quit and launch the agent again (this clears the refusal), then connect and click Allow. The page connects and lists the printers. The site is on the Authorized sites page.
+- [ ] Reload the page and connect: no prompt.
+- [ ] Remove the site in the panel while the page is connected. The next request of the page fails with -32000.
+- [ ] Connect again and leave the prompt open. The page gives up after 30 seconds, the prompt closes after 60 and counts as a refusal. Restart the agent and allow the site for the next tests.
+
+## Printing
+
+- [ ] **Test page** on the Printers page prints, and appears in the latest prints.
+- [ ] Print a real PDF of several pages from the demo page. The page gets Submitted, Printing and Completed, in that order. The panel shows the time, site, printer and result.
+- [ ] `duplex`: `long`, `short`, then `none` on a printer that can print both sides.
+- [ ] `bin`: print from each of two trays, by a name of the list of the demo page, then by number.
+- [ ] `pages`: `1-2,4` prints pages 1, 2 and 4 only.
+- [ ] Print a label at `noscale` on the label printer. Measure it: its size is the one of the PDF. Compare with `fit`.
+- [ ] Print without any new option: the result is the same as with 0.1.x.
+- [ ] Turn the printer off or cause another failure. When the job fails, a notification shows the printer and the error, and a click on it opens the panel.
+- [ ] Add or remove a printer in Windows: the demo page logs `printers.changed` within a few seconds.
+- [ ] Quit then relaunch during a print: print a PDF large enough to stay in Printing for a few seconds, choose Quit in the tray menu meanwhile, then launch the agent from the Start menu at once. The document comes out complete. The agent waits for the print for 20 seconds at most, then the new copy starts. Only one `PrintAgent.exe` is left.
+
+## Certificate
+
+- [ ] Force a new certificate. Quit the agent from the tray menu, then:
+
+  ```powershell
+  Remove-Item "$data\cert.der"
+  & "$app\PrintAgent.exe"
+  ```
+
+- [ ] Windows asks whether to delete the old certificate. Answer **No**. It then asks whether to trust the new one. Answer Yes. The demo page connects.
+- [ ] `StaleCertThumbprints` in `$data\config.json` holds one thumbprint.
+- [ ] Quit and launch the agent: Windows asks to delete the old certificate again. Answer Yes. `StaleCertThumbprints` is empty, and `certmgr.msc` shows one `localhost` certificate of the agent in the trusted roots.
+- [ ] Quit and launch once more: no question.
+
+## Start with Windows
+
+- [ ] The setting is off after the installation.
+- [ ] Turn it on, sign out and sign in. The tray icon appears, no panel opens.
+- [ ] Turn it off, sign out and sign in. The agent does not start.
+
+## Updates
+
+### Build a test update
+
+The temporary version is 0.2.1. **Do not commit it and do not publish the files**: they are signed with the real key.
+
+- [ ] `git status --short` lists neither `Cargo.toml` nor `Cargo.lock`. Then:
+
+  ```powershell
+  (Get-Content -Raw Cargo.toml) -replace '(?m)^version = "0\.2\.0"', 'version = "0.2.1"' | Set-Content -NoNewline Cargo.toml
+  .\Build-Release.ps1
+  Copy-Item Releases\latest.json, Releases\PrintAgent-0.2.1-setup.exe $feed
+  git restore Cargo.toml Cargo.lock
+  git status --short
+  ```
+
+- [ ] `$feed` holds `latest.json` and `PrintAgent-0.2.1-setup.exe`, and `Cargo.toml` is back to 0.2.0.
+
+Run these commands before each of the tests below. They bring back 0.2.0 without a downloaded update, forget the last automatic attempt, and start the agent on the local feed:
+
+```powershell
+function Reset-Agent {
+    Start-Process -Wait "$app\PrintAgent.exe" -ArgumentList '--quit'
+    Remove-Item "$cache\*" -ErrorAction Ignore
+    $config = Get-Content -Raw "$data\config.json" | ConvertFrom-Json
+    $config.LastUpdateAttempt = $null
+    $config.AutoUpdate = $true
+    $config | ConvertTo-Json | Set-Content "$data\config.json"
+    Start-Process -Wait "$smoke\PrintAgent-0.2.0-setup.exe" -ArgumentList '/S'
+}
+$env:PRINTAGENT_UPDATE_FEED = $feed
+Reset-Agent
+& "$app\PrintAgent.exe"
+```
+
+The agent must be started from this window: the variable exists only there. The version is on the Status page.
+
+### Update by click
+
+- [ ] Leave the panel closed. About 30 seconds after the start, a notification says that 0.2.1 is ready.
+- [ ] Print a large PDF and click the notification during the print. The agent answers that the update will be applied later, and the print ends normally.
+- [ ] Open the panel and click Install on the Status page. The agent closes, then its icon comes back by itself. The version is 0.2.1. The authorized sites are still there.
+- [ ] Check for updates: PrintAgent is up to date.
+- [ ] Reset, then update by a click on the notification itself.
+
+### Silent update at startup
+
+- [ ] Reset. Wait for the notification and do not click it. Quit the agent.
+- [ ] `& "$app\PrintAgent.exe"`. The icon appears after a few seconds, without a window. The version is 0.2.1.
+
+### Automatic updates off
+
+- [ ] Reset. Turn off Automatic updates in the settings within 30 seconds. After one minute there is no notification and `$cache` is empty or missing.
+- [ ] Check for updates finds 0.2.1. Do not install it. Quit and launch the agent again: it is still 0.2.0.
+- [ ] Check again and click Install: the version is 0.2.1.
+
+### Failed update
+
+A damaged download:
+
+- [ ] Reset, then add one byte to the setup of the feed:
+
+  ```powershell
+  [IO.File]::AppendAllText("$feed\PrintAgent-0.2.1-setup.exe", 'x')
+  ```
+
+- [ ] Check for updates answers `Could not check for updates.` The logs say `invalid update signature`, and `$cache` is empty.
+- [ ] Put the good file back:
+
+  ```powershell
+  Copy-Item Releases\PrintAgent-0.2.1-setup.exe $feed
+  ```
+
+A setup that cannot replace the files:
+
+- [ ] Reset. Wait for the notification and do not click it. Quit the agent, then hold one of its files open and launch it:
+
+  ```powershell
+  $lock = [IO.File]::Open("$app\SumatraPDF.exe", 'Open', 'Read', 'Read')
+  & "$app\PrintAgent.exe"
+  ```
+
+- [ ] After 10 to 30 seconds the icon appears. The version is still 0.2.0, there is no `.new` file in `$app`, and `LastUpdateAttempt` in `config.json` is `0.2.1`.
+- [ ] Release the file with `$lock.Dispose()`. Quit and launch the agent: it starts at once, still 0.2.0, without another attempt.
+- [ ] Check for updates, then Install: the version is 0.2.1.
+
+### After the update tests
+
+- [ ] Go back to 0.2.0, then delete the test files. A copy left on the test version 0.2.1 would never get the real 0.2.1.
+
+  ```powershell
+  Reset-Agent
+  Remove-Item Env:PRINTAGENT_UPDATE_FEED
+  Remove-Item -Recurse $feed
+  .\Build-Release.ps1
+  ```
+
+- [ ] `Releases\` holds the 0.2.0 files only.
+
+## Uninstallation
+
+- [ ] Launch the agent, turn on Start with Windows and leave it running. Uninstall Web Print Agent from the installed apps of Windows. The agent closes. Windows asks whether to delete the certificate: answer Yes.
+- [ ] These are gone: the tray icon, the Start menu shortcut, the entry in the installed apps, `$app`, `$data`, `%LOCALAPPDATA%\PrintAgent`, and the `localhost` certificate of the agent in `certmgr.msc`.
+- [ ] The value `PrintAgent` is gone from the `Run` key. This command returns an error:
+
+  ```powershell
+  Get-ItemPropertyValue HKCU:\Software\Microsoft\Windows\CurrentVersion\Run PrintAgent
+  ```
+
+- [ ] Silent uninstall: install again, start the agent, then run the command below. No window opens, except the Windows question about the certificate. The result is the same as above.
+
+  ```powershell
+  & "$app\Uninstall.exe" /S
+  ```
+
+- [ ] Delete the last test file: `Remove-Item -Recurse $smoke`.

@@ -2,14 +2,14 @@
 
 [![License](https://badgen.net/github/license/dragonofmercy/web-print-agent)](https://github.com/dragonofmercy/web-print-agent/blob/main/LICENSE)
 [![Latest release](https://badgen.net/github/release/dragonofmercy/web-print-agent/stable?icon=github)](https://github.com/dragonofmercy/web-print-agent/releases/latest)
-[![.NET](https://img.shields.io/badge/.NET-8.0-512bd4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet/8.0)
+[![Rust](https://img.shields.io/badge/Rust-2024%20edition-b7410e?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
 [![Stars](https://badgen.net/github/stars/dragonofmercy/web-print-agent?icon=github)](https://github.com/dragonofmercy/web-print-agent/stargazers)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Donate-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/dragonofmercy)
 
-Windows tray agent (.NET 8) that exposes a `wss://` JSON-RPC API on `localhost` so paired HTTPS web pages can list local printers and silent-print PDFs without going through the browser dialog.
+Windows tray agent, written in Rust, that exposes a `wss://` JSON-RPC API on `localhost` so that authorized web pages can list the local printers and print PDFs without the browser dialog.
 
-Inspired by tools such as QZ Tray and Dymo Web Service, but kept intentionally minimal and focused on PDF printing.
+Inspired by tools such as QZ Tray and Dymo Web Service, but limited to PDF printing.
 
 ## How it works
 
@@ -18,51 +18,68 @@ Inspired by tools such as QZ Tray and Dymo Web Service, but kept intentionally m
 |  Web page (https://app.example.com)|         |  Windows desktop                  |
 |                                    |         |                                   |
 |  await pa.getLocalPrinters()       | <-----> |  PrintAgent.exe (system tray)     |
-|  await pa.print({ pdfBase64, ... })|  wss:// |    Kestrel + self-signed cert     |
-|                                    |  127.   |    Origin pairing prompt          |
+|  await pa.print({ pdfBase64, ... })|  wss:// |    TLS WebSocket server           |
+|                                    |  127.   |    Authorization prompt           |
 |  printagent-client.js              |  0.0.1: |    SumatraPDF (silent printing)   |
 +------------------------------------+  8443+  +-----------------------------------+
 ```
 
-1. The user installs the agent once. A self-signed certificate is added to the user's *Trusted Root* store so browsers accept `wss://localhost`.
-2. A web page imports the bundled TypeScript client and calls `connect()`. The first time a given origin connects, the agent shows a Windows prompt asking the user to authorize that origin.
-3. Once paired, the page can list installed printers, send PDF jobs, and receive asynchronous events (`job.statusChanged`, `printers.changed`).
+1. The user installs the agent. At its first start it creates a certificate for `localhost` and asks Windows to trust it, so that browsers accept `wss://127.0.0.1`.
+2. A web page imports the TypeScript client and calls `connect()`. The first time a site connects, the agent asks the user to allow or refuse it.
+3. An allowed site can list the printers, print PDFs and receive events (`job.statusChanged`, `printers.changed`).
+
+## Features
+
+The agent starts without a window. A click on its tray icon, or a second launch, opens the panel; closing the panel leaves the agent running. The panel has four pages:
+
+- **Status**: listening address, version, updates, and the last 50 prints since the agent started, with their time, site, printer and result. This list stays in memory.
+- **Printers**: the installed printers, their state, and a test page.
+- **Authorized sites**: the sites that can print, which can be removed one by one or all at once. A removal takes effect at once.
+- **Settings**: start with Windows (off by default), automatic updates (on by default), logs.
+
+A Windows notification appears when a print fails. The interface is in English or French and follows the language and the light or dark theme of Windows.
+
+Web pages can choose the number of copies, paper size, orientation and colour, and since 0.2.0:
+
+| Option   | Values                         | Effect |
+|----------|--------------------------------|--------|
+| `duplex` | `none`, `long`, `short`        | Single-sided, or double-sided with the pages turning on the long or short edge. |
+| `bin`    | A tray name or number          | Paper source. `getLocalPrinters()` lists the names of each printer in `bins`. |
+| `pages`  | For example `1-3,5`            | Prints these pages only. |
+| `scale`  | `fit`, `shrink`, `noscale`     | Fits the page to the paper, only shrinks a page that is too large, or prints at the real size. |
+
+The [wiki](https://github.com/dragonofmercy/web-print-agent/wiki) has the user manual and the description of the protocol.
 
 ## Repository layout
 
-| Folder        | Purpose                                                    |
-|---------------|------------------------------------------------------------|
-| `agent/`      | .NET 8 solution: the tray agent + xUnit test project.      |
-| `client/`     | Standalone TypeScript client (no npm publish, copy-paste). |
-| `installer/`  | Velopack build script producing the Windows installer.     |
+| Path                | Contents |
+|---------------------|----------|
+| `src/`              | The agent: a library (`printagent_core`) and a thin binary. The panel, the tray icon and the dialogs are in `src/ui/`. |
+| `assets/`           | Icons, SumatraPDF and its notice, test page. |
+| `installer/`        | NSIS setup script, and [SMOKE.md](installer/SMOKE.md), the manual test checklist. |
+| `client/`           | TypeScript client (no npm publish, copy the files) and its demo page. |
+| `Build-Release.ps1` | Builds the setup and the update feed. |
 
 ## Build
 
 ### Prerequisites
 
 - Windows 10/11 x64
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- [Node.js 20+](https://nodejs.org) (for building the TypeScript client)
-- `.NET tool: vpk` — auto-installed globally by `build.ps1` if not present (`dotnet tool install -g vpk`)
-- [SumatraPDF](https://www.sumatrapdfreader.org/download-free-pdf-viewer) — **already vendored** at `agent/PrintAgent/Resources/SumatraPDF.exe` (3.6.1, ~19 MB, portable 64-bit). It is copied to the publish folder next to `PrintAgent.exe`, never embedded or extracted at runtime. To bump the version, replace the file and update `SUMATRAPDF-NOTICE.txt`.
+- [Rust](https://rustup.rs), stable, MSVC toolchain, with the C++ build tools of Visual Studio
+- [Node.js 20+](https://nodejs.org), only to rebuild the TypeScript client
 
-### Build the agent
+SumatraPDF 3.6.1 (portable, 64-bit) is in the repository, at `assets/SumatraPDF.exe`. See [assets/README.md](assets/README.md) to update it.
 
-```sh
-cd agent
-dotnet publish PrintAgent/PrintAgent.csproj -c Release -r win-x64
-```
-
-Output: `agent/PrintAgent/bin/Release/net8.0-windows/win-x64/publish/` - a self-contained folder (~190 MB, ~390 files) containing `PrintAgent.exe`, the .NET runtime, and `SumatraPDF.exe`. Velopack packages the whole folder.
-
-**Do not add `-p:PublishSingleFile=true`.** A self-extracting bundle is a packer signature for Defender's ML heuristics, and unsigned builds get flagged as `Trojan:Win32/Sabsik.FL.A!ml`. See "Antivirus false positives" below.
-
-### Run the test suite
+### Build and test the agent
 
 ```sh
-cd agent
-dotnet test
+cargo build --release
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
 ```
+
+The first command writes `target/release/PrintAgent.exe`. It needs no DLL beside it: the C runtime is linked statically. To print, it needs `SumatraPDF.exe` in the same folder; the setup installs both. Only an installed copy updates itself.
 
 ### Build the TypeScript client
 
@@ -72,49 +89,90 @@ npm install
 npm run build
 ```
 
-Output: `client/dist/printagent-client.js` and `printagent-client.d.ts`. These two files are also committed to the repo so consumers can grab them directly without running the build.
+This writes `client/dist/printagent-client.js` and `printagent-client.d.ts`. Both are committed, so you can copy them without building.
 
-### Build the installer
-
-```sh
-cd installer
-./build.ps1 -Version 0.1.0
-```
-
-`build.ps1` wipes `installer/Output/` before packing, so every build starts from a clean slate.
-
-Output in `installer/Output/`:
-- `PrintAgent-win-Setup.exe` - run on the target machine to install (per-user, no elevation required)
-- `PrintAgent-win-Portable.zip` - no-install variant
-- `RELEASES` / `releases.win.json` - Velopack release feed for auto-update
-- `PrintAgent-<version>-full.nupkg` - full update package
-
-The installer is built with [Velopack](https://velopack.io/). The `vpk` dotnet tool is installed automatically by `build.ps1` if not already present.
-
-**Releases are full-only (`--delta None`).** Delta generation would diff against whichever older `.nupkg` files happen to be in `Output/`, which makes builds depend on local leftovers. Auto-update still works - Velopack falls back to the full package - but each update downloads the whole ~92 MB payload instead of a small patch.
-
-### Antivirus false positives
-
-PrintAgent is not code-signed, so Windows Defender's machine-learning heuristics may flag the build as `Trojan:Win32/Sabsik.FL.A!ml` - the generic bucket for unsigned Windows executables of unknown reputation. Two build choices exist specifically to keep that surface small:
-
-- **No `PublishSingleFile`.** A self-extracting bundle looks like a packed binary. Velopack packages the publish folder anyway, so the flag buys nothing.
-- **`SumatraPDF.exe` is shipped, not extracted.** Writing an executable to disk at runtime and spawning it is the "dropper" pattern; shipping it directly also keeps SumatraPDF's own Authenticode signature intact.
-
-What remains is the unsigned `Setup.exe` and zero SmartScreen reputation. Until the project is signed:
-
-1. Submit each release to Microsoft as a false positive: <https://www.microsoft.com/en-us/wdsi/filesubmission> ("Software developer" tab). The correction propagates to all machines, but it is per-hash, so it must be redone every release.
-2. For local development, exclude the build output directories rather than individual files (hashes change on every publish):
+### Build the setup
 
 ```powershell
-Add-MpPreference -ExclusionPath "<repo>\build\agent\PrintAgent\bin"
-Add-MpPreference -ExclusionPath "<repo>\build\installer"
+.\Build-Release.ps1
 ```
 
-The real fix is an Authenticode signature. See the project notes on SignPath Foundation (free for OSS) and Azure Trusted Signing.
+The script needs PowerShell 7.3 or later and:
 
-## Test page
+- [NSIS 3](https://nsis.sourceforge.io): `winget install NSIS.NSIS`
+- [minisign 2.x](https://jedisct1.github.io/minisign/): `winget install jedisct1.minisign`
+- the private key that signs the updates, at `..\keys\updater.key`, outside the repository
 
-A standalone HTML demo is shipped alongside the client at `client/dist/index.html`. It connects to a running PrintAgent, lists printers, lets you upload a PDF and watch job events stream in.
+It reads the version from `Cargo.toml` and writes three files to `Releases\`:
+
+- `PrintAgent-<version>-setup.exe`, the setup
+- `PrintAgent-<version>-setup.exe.sig`, its minisign signature
+- `latest.json`, the update feed
+
+It does not tag, push or publish anything. To publish updates of your own fork, create a key with `minisign -G -E -W` (Ed25519, no password), then change `PUBLIC_KEY` and `FEED_URL` in `src/feed.rs` and the download address in `Build-Release.ps1`.
+
+## Installation
+
+Run the setup from the [releases page](https://github.com/dragonofmercy/web-print-agent/releases/latest). It installs for the current user, without administrator rights, in `%LOCALAPPDATA%\Programs\PrintAgent`. `/S` installs silently.
+
+**Uninstall 0.1.x before installing 0.2.0.** Versions 0.1.x were a .NET application with another installer. They use the same data folder, and their uninstaller deletes it, so uninstalling 0.1.x afterwards would remove the authorized sites of the new version.
+
+Uninstalling removes the program, its data, its certificate and the start with Windows. Windows asks for a confirmation before it removes the certificate, even in silent mode.
+
+### SmartScreen and antivirus warnings
+
+The setup and `PrintAgent.exe` are not signed with an Authenticode certificate. SmartScreen can warn about an unknown publisher, and Microsoft Defender or another antivirus can flag the files by mistake. Download the setup only from the releases page of this repository. A false positive can be reported to Microsoft at <https://www.microsoft.com/en-us/wdsi/filesubmission>.
+
+See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the signing plans.
+
+## Updates
+
+An installed copy reads `latest.json` from the latest GitHub release 30 seconds after it starts, then every 6 hours. When there is a newer version, it downloads the setup, checks it and shows a notification. A click on the notification installs the update. Without a click, the update is installed silently the next time the agent starts; if that fails, the agent starts normally and does not try this version by itself again. While a document prints, a click only answers that the update will be applied later.
+
+Each setup is signed with minisign. The agent checks the signature of the whole file with the public key built into it, and the signed comment must hold the file name, so an older signed setup cannot be passed off as a new version. A file that fails the check is deleted.
+
+Turning off **Automatic updates** in the panel (`AutoUpdate` in `config.json`) stops the background checks and the silent installation. **Check for updates** still works.
+
+To test an update without GitHub, set the environment variable `PRINTAGENT_UPDATE_FEED` to a folder that holds `latest.json` and the setup. The signature is checked as usual. [SMOKE.md](installer/SMOKE.md) has the steps.
+
+## Configuration
+
+The agent works without a configuration file. To change a default, create `appsettings.json` beside `PrintAgent.exe` with the keys you need, then restart the agent. This example holds every key with its default value:
+
+```json
+{
+  "PrintAgent": {
+    "PortRange": [8443, 8444, 8445, 8446, 8447],
+    "MaxMessageBytes": 20971520,
+    "MaxJobsPerConnection": 5,
+    "MaxQueuedJobs": 100,
+    "MaxActiveConnections": 32,
+    "MaxRunSeconds": 60,
+    "PairingPromptTimeoutSeconds": 60,
+    "PairingRefusalCooldownMinutes": 5,
+    "AllowInsecureOrigins": false,
+    "LogLevel": "Information",
+    "Language": "auto",
+    "UpdateCheckIntervalHours": 6,
+    "UpdateInitialDelaySeconds": 30
+  }
+}
+```
+
+The [Configuration](https://github.com/dragonofmercy/web-print-agent/wiki/Configuration) page of the wiki explains each key. An invalid file is ignored as a whole, with a warning in the logs. Updates keep the file, uninstalling deletes it.
+
+### Data and logs
+
+| Location | Contents |
+|----------|----------|
+| `%APPDATA%\PrintAgent\config.json` | Authorized sites, `AutoUpdate`, certificate thumbprints. |
+| `%APPDATA%\PrintAgent\cert.der`, `key.dpapi` | The certificate, and its private key encrypted for the Windows user. |
+| `%APPDATA%\PrintAgent\logs\` | One log file per day, 14 kept. |
+| `%LOCALAPPDATA%\PrintAgent\` | Downloaded updates and working files. |
+
+## Demo page
+
+`client/dist/index.html` connects to a running agent, lists the printers, prints a PDF with the options above and shows the events.
 
 ```sh
 cd client/dist
@@ -122,7 +180,7 @@ npx http-server -p 8080
 # then open http://localhost:8080/
 ```
 
-Note: the page must be served over HTTPS (or from a `https://*.dev.localhost` vhost trusted by your browser) so the `wss://127.0.0.1:8443` connection passes the same-origin and mixed-content checks. By default the agent rejects `http://` origins; flip `AllowInsecureOrigins` to `true` in `appsettings.json` only for local dev.
+The agent refuses `http://` sites by default. Serve the page over HTTPS, or set `AllowInsecureOrigins` to `true` in `appsettings.json` on a development machine.
 
 ## Using the client in a web page
 
@@ -138,7 +196,7 @@ const printers = await pa.getLocalPrinters()
 const { jobId } = await pa.print({
     printerName: 'HP LaserJet',
     pdfBase64,
-    options: { copies: 1, paperSize: 'A4' }
+    options: { copies: 1, paperSize: 'A4', duplex: 'long' }
 })
 
 pa.on('job.statusChanged', (event) => {
@@ -148,7 +206,7 @@ pa.on('job.statusChanged', (event) => {
 
 ## Code signing
 
-Release binaries are signed using free code signing provided by [SignPath.io](https://about.signpath.io/), with a certificate from the [SignPath Foundation](https://signpath.org/). See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the build, signing, roles, and privacy details.
+Releases are not Authenticode-signed today. Signing through the [SignPath Foundation](https://signpath.org/) is planned: see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md), which also has the privacy policy. The updates have their own signature, described under [Updates](#updates).
 
 ## Credits
 
@@ -160,7 +218,9 @@ This package is open-sourced software licensed under the [MIT](LICENSE) license.
 
 ### Third-party software
 
-PrintAgent embeds a copy of [SumatraPDF](https://www.sumatrapdfreader.org/) (3.6.1) for silent PDF printing. SumatraPDF is licensed under the GNU GPL v3.0 or later. PrintAgent invokes it as a separate subprocess, so the two programs form an aggregate under section 5 of the GPL and PrintAgent's MIT license is unaffected. See [agent/PrintAgent/Resources/SUMATRAPDF-NOTICE.txt](agent/PrintAgent/Resources/SUMATRAPDF-NOTICE.txt) for the full attribution and links to the source code.
+PrintAgent ships with a copy of [SumatraPDF](https://www.sumatrapdfreader.org/) (3.6.1), which prints the PDFs. SumatraPDF is under the GNU GPL v3.0 or later. PrintAgent runs it as a separate program, so the two form an aggregate under section 5 of the GPL and PrintAgent stays under the MIT license. See [assets/SUMATRAPDF-NOTICE.txt](assets/SUMATRAPDF-NOTICE.txt).
+
+The panel uses [FastFrame](https://github.com/crmne/fastframe), [egui](https://github.com/emilk/egui) and [Lucide](https://lucide.dev) icons. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), which the setup installs too.
 
 ## Support
 
