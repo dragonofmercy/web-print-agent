@@ -125,13 +125,17 @@ Uninstalling removes the program, its data, its certificate and the start with W
 
 The setup and `PrintAgent.exe` are not signed with an Authenticode certificate. SmartScreen can warn about an unknown publisher, and Microsoft Defender or another antivirus can flag the files by mistake. Download the setup only from the releases page of this repository. A false positive can be reported to Microsoft at <https://www.microsoft.com/en-us/wdsi/filesubmission>.
 
-See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the signing plans.
-
 ## Updates
 
 An installed copy reads `latest.json` from the latest GitHub release 30 seconds after it starts, then every 6 hours. When there is a newer version, it downloads the setup, checks it and shows a notification. A click on the notification installs the update. Without a click, the update is installed silently the next time the agent starts; if that fails, the agent starts normally and does not try this version by itself again. While a document prints, a click only answers that the update will be applied later.
 
 Each setup is signed with minisign. The agent checks the signature of the whole file with the public key built into it, and the signed comment must hold the file name, so an older signed setup cannot be passed off as a new version. A file that fails the check is deleted.
+
+To check a downloaded setup by hand, use the public key `PUBLIC_KEY` of `src/feed.rs`:
+
+```sh
+minisign -V -x PrintAgent-<version>-setup.exe.sig -m PrintAgent-<version>-setup.exe -P <public key>
+```
 
 Turning off **Automatic updates** in the panel (`AutoUpdate` in `config.json`) stops the background checks and the silent installation. **Check for updates** still works.
 
@@ -205,6 +209,17 @@ pa.on('job.statusChanged', (event) => {
     if (event.jobId === jobId) console.log(event.status)
 })
 ```
+
+## Privacy
+
+Web Print Agent sends no telemetry, no statistics and no personal data. It connects to one remote service, GitHub, to look for updates:
+
+- An installed copy reads `latest.json` from the releases of this repository 30 seconds after it starts, then every 6 hours, and downloads the setup of a newer version. GitHub sees the IP address of the computer, as for any download.
+- Turning off **Automatic updates** in the settings of the panel stops these requests. The agent then contacts GitHub only when the user clicks **Check for updates**.
+
+The agent listens on `127.0.0.1` only, so other computers cannot reach it. It talks to the web pages that the user has authorized in a prompt. An authorized page can read the list of the installed printers and print.
+
+The documents to print stay on the computer: each one is written to the temporary folder of the user, printed, then deleted. The panel lists the last prints (time, site, printer, result) without the document, and this list is lost when the agent quits.
 
 ## AI disclaimer
 
