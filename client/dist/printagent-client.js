@@ -7,7 +7,7 @@ var PrintAgent = class {
     this.listeners = /* @__PURE__ */ new Map();
     this.opts = {
       portRange: options.portRange ?? [8443, 8444, 8445, 8446, 8447],
-      handshakeTimeoutMs: options.handshakeTimeoutMs ?? 3e4,
+      handshakeTimeoutMs: options.handshakeTimeoutMs ?? 75e3,
       reconnectInitialDelayMs: options.reconnectInitialDelayMs ?? 1e3,
       reconnectMaxDelayMs: options.reconnectMaxDelayMs ?? 3e4,
       clientVersion: options.clientVersion ?? "0.2.0"
@@ -15,19 +15,25 @@ var PrintAgent = class {
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
   }
   async connect() {
-    const ws = await this.openSocket();
+    clearTimeout(this.reconnectTimer);
+    return this.start(await this.openSocket());
+  }
+  async start(ws) {
     this.ws = ws;
     ws.onmessage = (ev) => this.handleMessage(ev.data);
     ws.onclose = () => {
+      if (this.ws !== ws) return;
       this.ws = null;
+      for (const request of this.pending.values()) request.reject(new Error("Connection to PrintAgent closed"));
+      this.pending.clear();
       this.emit("close", null);
       this.scheduleReconnect();
     };
     ws.onerror = () => {
     };
     const result = await this.request("agent.hello", { clientVersion: this.opts.clientVersion });
-    this.emit("open", result);
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
+    this.emit("open", result);
     return result;
   }
   async getLocalPrinters() {
@@ -121,10 +127,24 @@ var PrintAgent = class {
   scheduleReconnect() {
     const delay = this.reconnectDelay;
     this.reconnectDelay = Math.min(this.reconnectDelay * 2, this.opts.reconnectMaxDelayMs);
-    setTimeout(() => {
-      this.connect().catch(() => {
-      });
-    }, delay);
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => this.reconnect(), delay);
+  }
+  async reconnect() {
+    if (this.ws) return;
+    let ws;
+    try {
+      ws = await this.openSocket();
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+    if (this.ws) {
+      ws.close();
+      return;
+    }
+    this.start(ws).catch(() => {
+    });
   }
 };
 var RpcError = class extends Error {

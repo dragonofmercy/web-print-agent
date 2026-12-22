@@ -364,6 +364,14 @@
 
     pa.on('open', (info) => {
       log('ok', 'Agent hello accepted. Version', info.agentVersion)
+      // Here and not after connect(), because the client also reconnects by itself.
+      connected = true
+      setStatus('connected', 'Connected')
+      agentInfo.textContent = `Agent ${info.agentVersion} - capabilities: ${info.capabilities.join(', ')}`
+      btnConnect.textContent = 'Connected'
+      btnList.disabled = false
+      selectPrinter.disabled = false
+      listPrinters()
     })
     pa.on('close', () => {
       connected = false
@@ -391,14 +399,7 @@
       try {
         setStatus('connecting', 'Connecting...')
         log('info', 'Connecting to PrintAgent...')
-        const hello = await pa.connect()
-        connected = true
-        setStatus('connected', 'Connected')
-        agentInfo.textContent = `Agent ${hello.agentVersion} - capabilities: ${hello.capabilities.join(', ')}`
-        btnConnect.textContent = 'Connected'
-        btnList.disabled = false
-        selectPrinter.disabled = false
-        await listPrinters()
+        await pa.connect()
       } catch (e) {
         setStatus('error', 'Connection failed')
         if (e instanceof RpcError) {

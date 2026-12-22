@@ -14,7 +14,7 @@ export interface PrintOptions {
   orientation?: 'portrait' | 'landscape';
   /** `none` is single-sided, `long` and `short` name the edge the pages turn on. Agent 0.2.0 or later, like the options below. */
   duplex?: 'none' | 'long' | 'short';
-  /** A tray of `PrinterInfo.bins`, or its number. */
+  /** A tray of `PrinterInfo.bins`, or its number. Like `paperSize`, a name with a comma or more than 64 characters is refused. */
   bin?: string;
   /** For example `1-3,5`. */
   pages?: string;
@@ -44,6 +44,7 @@ export interface AgentHelloResult {
 
 export interface PrintAgentOptions {
   portRange?: number[];
+  /** Longest wait for the answer to any request. 75 seconds by default, longer than the 60 seconds of the authorization prompt. */
   handshakeTimeoutMs?: number;
   reconnectInitialDelayMs?: number;
   reconnectMaxDelayMs?: number;
@@ -60,11 +61,12 @@ export class PrintAgent {
   private pending = new Map<number | string, { resolve: (v: any) => void; reject: (e: any) => void }>();
   private listeners = new Map<EventName, EventListener[]>();
   private reconnectDelay: number;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
 
   constructor(options: PrintAgentOptions = {}) {
     this.opts = {
       portRange: options.portRange ?? [8443, 8444, 8445, 8446, 8447],
-      handshakeTimeoutMs: options.handshakeTimeoutMs ?? 30_000,
+      handshakeTimeoutMs: options.handshakeTimeoutMs ?? 75_000,
       reconnectInitialDelayMs: options.reconnectInitialDelayMs ?? 1_000,
       reconnectMaxDelayMs: options.reconnectMaxDelayMs ?? 30_000,
       clientVersion: options.clientVersion ?? '0.2.0',
@@ -73,14 +75,26 @@ export class PrintAgent {
   }
 
   async connect(): Promise<AgentHelloResult> {
-    const ws = await this.openSocket();
+    clearTimeout(this.reconnectTimer);
+    return this.start(await this.openSocket());
+  }
+
+  private async start(ws: WebSocket): Promise<AgentHelloResult> {
     this.ws = ws;
     ws.onmessage = (ev) => this.handleMessage(ev.data);
-    ws.onclose = () => { this.ws = null; this.emit('close', null); this.scheduleReconnect(); };
+    ws.onclose = () => {
+      // Replaced by a newer connection.
+      if (this.ws !== ws) return;
+      this.ws = null;
+      for (const request of this.pending.values()) request.reject(new Error('Connection to PrintAgent closed'));
+      this.pending.clear();
+      this.emit('close', null);
+      this.scheduleReconnect();
+    };
     ws.onerror = () => { /* close handler will follow */ };
     const result = await this.request<AgentHelloResult>('agent.hello', { clientVersion: this.opts.clientVersion });
-    this.emit('open', result);
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
+    this.emit('open', result);
     return result;
   }
 
@@ -165,7 +179,26 @@ export class PrintAgent {
   private scheduleReconnect(): void {
     const delay = this.reconnectDelay;
     this.reconnectDelay = Math.min(this.reconnectDelay * 2, this.opts.reconnectMaxDelayMs);
-    setTimeout(() => { this.connect().catch(() => { /* retried again on close */ }); }, delay);
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => this.reconnect(), delay);
+  }
+
+  private async reconnect(): Promise<void> {
+    // The page can call connect() between two attempts, or during one.
+    if (this.ws) return;
+    let ws: WebSocket;
+    try {
+      ws = await this.openSocket();
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+    if (this.ws) {
+      ws.close();
+      return;
+    }
+    // Not retried: a lost socket is handled on close, and a refused site must not ask again.
+    this.start(ws).catch(() => {});
   }
 }
 

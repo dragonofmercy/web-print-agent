@@ -13,7 +13,7 @@ export interface PrintOptions {
     orientation?: 'portrait' | 'landscape';
     /** `none` is single-sided, `long` and `short` name the edge the pages turn on. Agent 0.2.0 or later, like the options below. */
     duplex?: 'none' | 'long' | 'short';
-    /** A tray of `PrinterInfo.bins`, or its number. */
+    /** A tray of `PrinterInfo.bins`, or its number. Like `paperSize`, a name with a comma or more than 64 characters is refused. */
     bin?: string;
     /** For example `1-3,5`. */
     pages?: string;
@@ -38,6 +38,7 @@ export interface AgentHelloResult {
 }
 export interface PrintAgentOptions {
     portRange?: number[];
+    /** Longest wait for the answer to any request. 75 seconds by default, longer than the 60 seconds of the authorization prompt. */
     handshakeTimeoutMs?: number;
     reconnectInitialDelayMs?: number;
     reconnectMaxDelayMs?: number;
@@ -52,8 +53,10 @@ export declare class PrintAgent {
     private pending;
     private listeners;
     private reconnectDelay;
+    private reconnectTimer?;
     constructor(options?: PrintAgentOptions);
     connect(): Promise<AgentHelloResult>;
+    private start;
     getLocalPrinters(): Promise<PrinterInfo[]>;
     print(req: PrintRequest): Promise<{
         jobId: string;
@@ -69,6 +72,7 @@ export declare class PrintAgent {
     private request;
     private handleMessage;
     private scheduleReconnect;
+    private reconnect;
 }
 export declare class RpcError extends Error {
     code: number;
