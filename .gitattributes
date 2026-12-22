@@ -1,4 +1,4 @@
-﻿* text=auto eol=crlf
+* text=auto eol=lf
 
 # Binaries -- never normalize
 *.ico binary
