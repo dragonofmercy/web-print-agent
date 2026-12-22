@@ -145,6 +145,7 @@ FunctionEnd
   Delete "$INSTDIR\PrintAgent.exe.new"
   Delete "$INSTDIR\SumatraPDF.exe.new"
   Delete "$INSTDIR\SUMATRAPDF-NOTICE.txt.new"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md.new"
   Delete "$INSTDIR\Uninstall.exe.new"
 !macroend
 
@@ -192,6 +193,7 @@ Section "Install"
   File "/oname=PrintAgent.exe.new" "${SRCDIR}\PrintAgent.exe"
   File "/oname=SumatraPDF.exe.new" "${SRCDIR}\SumatraPDF.exe"
   File "/oname=SUMATRAPDF-NOTICE.txt.new" "${SRCDIR}\SUMATRAPDF-NOTICE.txt"
+  File "/oname=THIRD-PARTY-NOTICES.md.new" "${SRCDIR}\THIRD-PARTY-NOTICES.md"
   ClearErrors
   WriteUninstaller "$INSTDIR\Uninstall.exe.new"
   ${If} ${Errors}
@@ -202,6 +204,7 @@ Section "Install"
   ; The agent last: until then the old one still works with the rest.
   !insertmacro Replace "Uninstall.exe"
   !insertmacro Replace "SUMATRAPDF-NOTICE.txt"
+  !insertmacro Replace "THIRD-PARTY-NOTICES.md"
   !insertmacro Replace "SumatraPDF.exe"
   !insertmacro Replace "PrintAgent.exe"
 
@@ -230,6 +233,7 @@ Section "Uninstall"
   Delete "$INSTDIR\PrintAgent.exe"
   Delete "$INSTDIR\SumatraPDF.exe"
   Delete "$INSTDIR\SUMATRAPDF-NOTICE.txt"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   ; Written by SumatraPDF and by the user.
   Delete "$INSTDIR\SumatraPDF-settings.txt"
   Delete "$INSTDIR\appsettings.json"

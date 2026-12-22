@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Cleans previous output, runs cargo build --release, checks the exe, stages it
-    with SumatraPDF in publish\, then writes into the Releases\ folder:
+    with SumatraPDF and the notices in publish\, then writes into the Releases\ folder:
       - PrintAgent-<version>-setup.exe, the NSIS setup (installer\PrintAgent.nsi)
       - its minisign signature (.sig)
       - latest.json, the feed read by the agent
@@ -68,7 +68,7 @@ try {
 
     Write-Host '==> Staging publish\' -ForegroundColor Yellow
     New-Item -ItemType Directory -Path 'publish', 'Releases' | Out-Null
-    Copy-Item 'target\release\PrintAgent.exe', 'assets\SumatraPDF.exe', 'assets\SUMATRAPDF-NOTICE.txt' 'publish\'
+    Copy-Item 'target\release\PrintAgent.exe', 'assets\SumatraPDF.exe', 'assets\SUMATRAPDF-NOTICE.txt', 'THIRD-PARTY-NOTICES.md' 'publish\'
 
     $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
     if (-not $makensis) { $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
