@@ -7,7 +7,7 @@
     "build": "esbuild src/printagent-client.ts --bundle --format=esm --outfile=dist/printagent-client.js && tsc --emitDeclarationOnly --outDir dist"
   },
   "devDependencies": {
-    "esbuild": "^0.21.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.4.0"
   }
 }
