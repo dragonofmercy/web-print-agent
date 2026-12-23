@@ -13,7 +13,7 @@ export interface PrintOptions {
     orientation?: 'portrait' | 'landscape';
     /** `none` is single-sided, `long` and `short` name the edge the pages turn on. Agent 0.2.0 or later, like the options below. */
     duplex?: 'none' | 'long' | 'short';
-    /** A tray of `PrinterInfo.bins`, or its number. Like `paperSize`, a name with a comma or more than 64 characters is refused. */
+    /** A tray of `PrinterInfo.bins`, or its number. Like `paperSize`, a name with a comma, a semicolon or more than 64 characters is refused. */
     bin?: string;
     /** For example `1-3,5`. */
     pages?: string;
@@ -73,6 +73,7 @@ export declare class PrintAgent {
     private request;
     private handleMessage;
     private scheduleReconnect;
+    private cancelReconnect;
     private reconnect;
 }
 export declare class RpcError extends Error {

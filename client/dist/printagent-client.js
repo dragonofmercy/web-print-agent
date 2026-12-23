@@ -15,8 +15,16 @@ var PrintAgent = class {
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
   }
   async connect() {
-    clearTimeout(this.reconnectTimer);
-    return this.start(await this.openSocket());
+    const retrying = this.reconnectTimer !== void 0;
+    this.cancelReconnect();
+    let ws;
+    try {
+      ws = await this.openSocket();
+    } catch (err) {
+      if (retrying) this.scheduleReconnect();
+      throw err;
+    }
+    return this.start(ws);
   }
   async start(ws) {
     if (this.ws) {
@@ -133,8 +141,15 @@ var PrintAgent = class {
   scheduleReconnect() {
     const delay = this.reconnectDelay;
     this.reconnectDelay = Math.min(this.reconnectDelay * 2, this.opts.reconnectMaxDelayMs);
+    this.cancelReconnect();
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = void 0;
+      this.reconnect();
+    }, delay);
+  }
+  cancelReconnect() {
     clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = setTimeout(() => this.reconnect(), delay);
+    this.reconnectTimer = void 0;
   }
   async reconnect() {
     if (this.ws) return;
