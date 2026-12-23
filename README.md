@@ -1,11 +1,20 @@
-# Web Print Agent
+<p align="center">
+  <img src="assets/icon.svg" alt="Web Print Agent" width="96" height="96">
+</p>
 
-[![License](https://badgen.net/github/license/dragonofmercy/web-print-agent)](https://github.com/dragonofmercy/web-print-agent/blob/main/LICENSE)
-[![Latest release](https://badgen.net/github/release/dragonofmercy/web-print-agent/stable?icon=github)](https://github.com/dragonofmercy/web-print-agent/releases/latest)
-[![Rust](https://img.shields.io/badge/Rust-stable-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
-[![Stars](https://badgen.net/github/stars/dragonofmercy/web-print-agent?icon=github)](https://github.com/dragonofmercy/web-print-agent/stargazers)
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-Donate-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/dragonofmercy)
+<h1 align="center">Web Print Agent</h1>
+
+<p align="center">Print PDFs directly from web pages on Windows, without a print dialog.</p>
+
+<p align="center">
+  <a href="https://github.com/dragonofmercy/web-print-agent/releases/latest"><img src="https://img.shields.io/github/v/release/dragonofmercy/web-print-agent?color=2563eb&label=version" alt="Version"></a>
+  <a href="https://github.com/dragonofmercy/web-print-agent/releases"><img src="https://img.shields.io/github/downloads/dragonofmercy/web-print-agent/total?color=f59e0b&label=downloads" alt="Downloads"></a>
+  <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D7" alt="Windows 10 and 11, x64"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-stable-DEA584?logo=rust&logoColor=white" alt="Rust stable"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a" alt="License: MIT"></a>
+  <a href="https://github.com/dragonofmercy/web-print-agent/stargazers"><img src="https://img.shields.io/github/stars/dragonofmercy/web-print-agent?style=flat&color=eab308" alt="Stars"></a>
+  <a href="https://ko-fi.com/dragonofmercy"><img src="https://img.shields.io/badge/Donate-Ko--fi-ff5e5b?logo=kofi&logoColor=white" alt="Donate on Ko-fi"></a>
+</p>
 
 Web Print Agent lets the websites you choose print PDFs directly on your printers, without the print dialog of the browser. It runs on Windows, next to the clock.
 
