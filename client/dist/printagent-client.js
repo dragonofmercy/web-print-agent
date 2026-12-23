@@ -10,7 +10,7 @@ var PrintAgent = class {
       handshakeTimeoutMs: options.handshakeTimeoutMs ?? 75e3,
       reconnectInitialDelayMs: options.reconnectInitialDelayMs ?? 1e3,
       reconnectMaxDelayMs: options.reconnectMaxDelayMs ?? 3e4,
-      clientVersion: options.clientVersion ?? "0.2.0"
+      clientVersion: options.clientVersion ?? "1.0.0"
     };
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
   }

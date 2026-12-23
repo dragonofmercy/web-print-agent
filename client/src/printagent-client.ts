@@ -3,7 +3,7 @@ export interface PrinterInfo {
   isDefault: boolean;
   status: string;
   paperSizes: string[];
-  /** Paper trays. Absent before agent 0.2.0. */
+  /** Paper trays. Absent before agent 1.0.0. */
   bins?: string[];
 }
 
@@ -12,7 +12,7 @@ export interface PrintOptions {
   paperSize?: string;
   color?: boolean;
   orientation?: 'portrait' | 'landscape';
-  /** `none` is single-sided, `long` and `short` name the edge the pages turn on. Agent 0.2.0 or later, like the options below. */
+  /** `none` is single-sided, `long` and `short` name the edge the pages turn on. Agent 1.0.0 or later, like the options below. */
   duplex?: 'none' | 'long' | 'short';
   /** A tray of `PrinterInfo.bins`, or its number. Like `paperSize`, a name with a comma, a semicolon or more than 64 characters is refused. */
   bin?: string;
@@ -69,7 +69,7 @@ export class PrintAgent {
       handshakeTimeoutMs: options.handshakeTimeoutMs ?? 75_000,
       reconnectInitialDelayMs: options.reconnectInitialDelayMs ?? 1_000,
       reconnectMaxDelayMs: options.reconnectMaxDelayMs ?? 30_000,
-      clientVersion: options.clientVersion ?? '0.2.0',
+      clientVersion: options.clientVersion ?? '1.0.0',
     };
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
   }

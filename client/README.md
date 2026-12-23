@@ -48,7 +48,7 @@ All of them are optional.
 
 A `paperSize` or `bin` of more than 64 characters, with a comma, a semicolon or a control character, or that starts with `-`, is refused.
 
-`duplex`, `bin`, `pages`, `scale` and `PrinterInfo.bins` need agent 0.2.0 or later. An older agent ignores the four options, so check `agentVersion`, which `connect()` returns, when they matter. An invalid value is refused with code -32602.
+`duplex`, `bin`, `pages`, `scale` and `PrinterInfo.bins` need agent 1.0.0 or later. An older agent ignores the four options, so check `agentVersion`, which `connect()` returns, when they matter. An invalid value is refused with code -32602.
 
 ## Behavior
 

@@ -1,4 +1,4 @@
-**Uninstall 0.1.x before installing 0.2.0.** Its uninstaller deletes `%APPDATA%\PrintAgent`, which 0.2.0 also uses, and both versions have the same entry (`Uninstall\PrintAgent`) in the installed apps of Windows. In the other order, uninstalling 0.1.x would delete the authorized sites and the certificate of 0.2.0.
+**Uninstall 0.1.x before installing 1.0.0.** Its uninstaller deletes `%APPDATA%\PrintAgent`, which 1.0.0 also uses, and both versions have the same entry (`Uninstall\PrintAgent`) in the installed apps of Windows. In the other order, uninstalling 0.1.x would delete the authorized sites and the certificate of 1.0.0.
 
 # Manual test checklist
 
@@ -12,17 +12,17 @@ $smoke = 'C:\Temp\PrintAgent\smoke'
 $feed  = "$smoke\feed"
 ```
 
-For a later release, replace 0.2.0 and 0.2.1 by the version to test and the next one. The names of buttons and messages below are the English ones.
+For a later release, replace 1.0.0 and 1.0.1 by the version to test and the next one. The names of buttons and messages below are the English ones.
 
 ## Preparation
 
 - [ ] 0.1.x is uninstalled, and `%APPDATA%\PrintAgent` and `%LOCALAPPDATA%\PrintAgent` are gone.
 - [ ] `..\release.ps1` ends without an error. `..\releases\` holds the setup, its `.sig` and `latest.json`.
-- [ ] Keep the 0.2.0 setup for the update tests:
+- [ ] Keep the 1.0.0 setup for the update tests:
 
   ```powershell
   New-Item -ItemType Directory -Force $feed | Out-Null
-  Copy-Item ..\releases\PrintAgent-0.2.0-setup.exe $smoke
+  Copy-Item ..\releases\PrintAgent-1.0.0-setup.exe $smoke
   ```
 
 - [ ] `client\dist\index.html` (the demo page) is served over HTTPS, for example by a local vhost.
@@ -33,7 +33,7 @@ For a later release, replace 0.2.0 and 0.2.1 by the version to test and the next
 - [ ] Leave **Launch Web Print Agent** ticked on the last page. The tray icon appears, no panel opens.
 - [ ] Windows asks whether to trust a certificate for `localhost`. Answer Yes.
 - [ ] `$app` holds `PrintAgent.exe`, `SumatraPDF.exe`, `SUMATRAPDF-NOTICE.txt`, `THIRD-PARTY-NOTICES.md` and `Uninstall.exe`, and no `.new` file.
-- [ ] Web Print Agent 0.2.0 is in the installed apps of Windows and in the Start menu.
+- [ ] Web Print Agent 1.0.0 is in the installed apps of Windows and in the Start menu.
 - [ ] `$data` holds `config.json`, `cert.der`, `key.dpapi` and `logs\`.
 - [ ] `https://127.0.0.1:8443/` in a browser shows `PrintAgent` without a certificate warning.
 
@@ -112,21 +112,21 @@ For a later release, replace 0.2.0 and 0.2.1 by the version to test and the next
 
 ### Build a test update
 
-The temporary version is 0.2.1. **Do not commit it and do not publish the files**: they are signed with the real key.
+The temporary version is 1.0.1. **Do not commit it and do not publish the files**: they are signed with the real key.
 
 - [ ] `git status --short` lists neither `Cargo.toml` nor `Cargo.lock`. Then:
 
   ```powershell
-  (Get-Content -Raw Cargo.toml) -replace '(?m)^version = "0\.2\.0"', 'version = "0.2.1"' | Set-Content -NoNewline Cargo.toml
+  (Get-Content -Raw Cargo.toml) -replace '(?m)^version = "1\.0\.0"', 'version = "1.0.1"' | Set-Content -NoNewline Cargo.toml
   ..\release.ps1
-  Copy-Item ..\releases\latest.json, ..\releases\PrintAgent-0.2.1-setup.exe $feed
+  Copy-Item ..\releases\latest.json, ..\releases\PrintAgent-1.0.1-setup.exe $feed
   git restore Cargo.toml Cargo.lock
   git status --short
   ```
 
-- [ ] `$feed` holds `latest.json` and `PrintAgent-0.2.1-setup.exe`, and `Cargo.toml` is back to 0.2.0.
+- [ ] `$feed` holds `latest.json` and `PrintAgent-1.0.1-setup.exe`, and `Cargo.toml` is back to 1.0.0.
 
-Run these commands before each of the tests below. They bring back 0.2.0 without a downloaded update, forget the last automatic attempt, and start the agent on the local feed:
+Run these commands before each of the tests below. They bring back 1.0.0 without a downloaded update, forget the last automatic attempt, and start the agent on the local feed:
 
 ```powershell
 function Reset-Agent {
@@ -137,7 +137,7 @@ function Reset-Agent {
     $config.LastUpdateAttempt = $null
     $config.AutoUpdate = $true
     $config | ConvertTo-Json | Set-Content "$data\config.json"
-    Start-Process -Wait "$smoke\PrintAgent-0.2.0-setup.exe" -ArgumentList '/S'
+    Start-Process -Wait "$smoke\PrintAgent-1.0.0-setup.exe" -ArgumentList '/S'
 }
 $env:PRINTAGENT_UPDATE_FEED = $feed
 Reset-Agent
@@ -148,22 +148,22 @@ The agent must be started from this window: the variable exists only there. The 
 
 ### Update by click
 
-- [ ] Leave the panel closed. About 30 seconds after the start, a notification says that 0.2.1 is ready.
+- [ ] Leave the panel closed. About 30 seconds after the start, a notification says that 1.0.1 is ready.
 - [ ] Print a large PDF and click the notification during the print. The agent answers that the update will be applied later, and the print ends normally.
-- [ ] Open the panel and click Install on the Status page. The agent closes, then its icon comes back by itself. The version is 0.2.1. The authorized sites are still there.
+- [ ] Open the panel and click Install on the Status page. The agent closes, then its icon comes back by itself. The version is 1.0.1. The authorized sites are still there.
 - [ ] Check for updates: PrintAgent is up to date.
 - [ ] Reset, then update by a click on the notification itself.
 
 ### Silent update at startup
 
 - [ ] Reset. Wait for the notification and do not click it. Quit the agent.
-- [ ] `& "$app\PrintAgent.exe"`. The icon appears after a few seconds, without a window. The version is 0.2.1.
+- [ ] `& "$app\PrintAgent.exe"`. The icon appears after a few seconds, without a window. The version is 1.0.1.
 
 ### Automatic updates off
 
 - [ ] Reset. Turn off Automatic updates in the settings within 30 seconds. After one minute there is no notification and `$cache` is empty or missing.
-- [ ] Check for updates finds 0.2.1. Do not install it. Quit and launch the agent again: it is still 0.2.0.
-- [ ] Check again and click Install: the version is 0.2.1.
+- [ ] Check for updates finds 1.0.1. Do not install it. Quit and launch the agent again: it is still 1.0.0.
+- [ ] Check again and click Install: the version is 1.0.1.
 
 ### Failed update
 
@@ -172,14 +172,14 @@ A damaged download:
 - [ ] Quit the agent and add one byte to the setup of the feed. Only then reset, which launches the agent:
 
   ```powershell
-  [IO.File]::AppendAllText("$feed\PrintAgent-0.2.1-setup.exe", 'x')
+  [IO.File]::AppendAllText("$feed\PrintAgent-1.0.1-setup.exe", 'x')
   ```
 
 - [ ] Check for updates answers `Could not check for updates.` The logs say `invalid update signature`, and `$cache` is empty.
 - [ ] Put the good file back:
 
   ```powershell
-  Copy-Item ..\releases\PrintAgent-0.2.1-setup.exe $feed
+  Copy-Item ..\releases\PrintAgent-1.0.1-setup.exe $feed
   ```
 
 A setup that cannot replace the files:
@@ -191,13 +191,13 @@ A setup that cannot replace the files:
   & "$app\PrintAgent.exe"
   ```
 
-- [ ] After 10 to 30 seconds the icon appears. The version is still 0.2.0, there is no `.new` file in `$app`, and `LastUpdateAttempt` in `config.json` is `0.2.1`.
-- [ ] Release the file with `$lock.Dispose()`. Quit and launch the agent: it starts at once, still 0.2.0, without another attempt.
-- [ ] Check for updates, then Install: the version is 0.2.1.
+- [ ] After 10 to 30 seconds the icon appears. The version is still 1.0.0, there is no `.new` file in `$app`, and `LastUpdateAttempt` in `config.json` is `1.0.1`.
+- [ ] Release the file with `$lock.Dispose()`. Quit and launch the agent: it starts at once, still 1.0.0, without another attempt.
+- [ ] Check for updates, then Install: the version is 1.0.1.
 
 ### After the update tests
 
-- [ ] Go back to 0.2.0, then delete the test files. A copy left on the test version 0.2.1 would never get the real 0.2.1.
+- [ ] Go back to 1.0.0, then delete the test files. A copy left on the test version 1.0.1 would never get the real 1.0.1.
 
   ```powershell
   Reset-Agent
@@ -206,11 +206,11 @@ A setup that cannot replace the files:
   ..\release.ps1
   ```
 
-- [ ] `..\releases\` holds the 0.2.0 files only.
+- [ ] `..\releases\` holds the 1.0.0 files only.
 
 ## Silent setup
 
-- [ ] With the agent running, run `Start-Process ..\releases\PrintAgent-0.2.0-setup.exe -ArgumentList '/S'`. No window opens, and the icon goes away then comes back by itself.
+- [ ] With the agent running, run `Start-Process ..\releases\PrintAgent-1.0.0-setup.exe -ArgumentList '/S'`. No window opens, and the icon goes away then comes back by itself.
 - [ ] Quit the agent and run the same command: the agent stays closed.
 
 ## Uninstallation
