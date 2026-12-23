@@ -37,6 +37,8 @@ use crate::origin::{self, Access};
 use crate::rpc::Rpc;
 
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
+/// Connections of one site before the user allows it, so that a page cannot take every slot without a prompt.
+const UNPAIRED_LIMIT: usize = 4;
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 /// How long a client may leave its replies unread.
 const SEND_LIMIT: Duration = Duration::from_secs(30);
@@ -115,7 +117,31 @@ impl Server {
     }
 }
 
+/// The place of a connection, given back on drop.
+struct Place {
+    shared: Arc<Shared>,
+    id: u64,
+    _slot: OwnedSemaphorePermit,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.shared.connections().remove(&self.id);
+    }
+}
+
 impl Shared {
+    /// Adds the connection, unless its site has too many that the user has not allowed.
+    fn register(self: &Arc<Self>, conn: &Arc<Connection>, slot: OwnedSemaphorePermit) -> Option<Place> {
+        let mut connections = self.connections();
+        let unpaired = |c: &&Arc<Connection>| c.origin == conn.origin && !c.paired.load(Ordering::SeqCst);
+        if unpaired(&conn) && connections.values().filter(unpaired).count() >= UNPAIRED_LIMIT {
+            return None;
+        }
+        connections.insert(conn.id, conn.clone());
+        Some(Place { shared: self.clone(), id: conn.id, _slot: slot })
+    }
+
     fn connections(&self) -> MutexGuard<'_, HashMap<u64, Arc<Connection>>> {
         crate::lock(&self.connections)
     }
@@ -245,18 +271,18 @@ async fn upgrade(State(shared): State<Arc<Shared>>, headers: HeaderMap, ws: Resu
         Access::Allowed(origin) => (origin, true),
     };
     let Ok(slot) = shared.slots.clone().try_acquire_owned() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let (conn, outbox) = Connection::new(origin, paired);
+    // Before the upgrade, like the slot.
+    let Some(place) = shared.register(&conn, slot) else { return StatusCode::TOO_MANY_REQUESTS.into_response() };
     let limit = shared.max_message_bytes;
     ws.max_message_size(limit).max_frame_size(limit).on_upgrade(async move |ws| {
-        let (conn, outbox) = Connection::new(origin, paired);
-        shared.connections().insert(conn.id, conn.clone());
-        exchange(ws, &shared, &conn, outbox, Arc::new(slot)).await;
-        shared.connections().remove(&conn.id);
+        exchange(ws, &shared, &conn, outbox, Arc::new(place)).await;
     })
 }
 
 /// Runs a WebSocket until one side closes it, one request at a time. One task both reads and writes, so a client that does not
 /// read its replies cannot send more requests and pile up replies in memory.
-async fn exchange(mut ws: WebSocket, shared: &Shared, conn: &Arc<Connection>, mut outbox: UnboundedReceiver<String>, slot: Arc<OwnedSemaphorePermit>) {
+async fn exchange(mut ws: WebSocket, shared: &Shared, conn: &Arc<Connection>, mut outbox: UnboundedReceiver<String>, place: Arc<Place>) {
     let mut stopping = shared.stopping.subscribe();
     let mut ping = interval_at(tokio::time::Instant::now() + PING_INTERVAL, PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -285,11 +311,11 @@ async fn exchange(mut ws: WebSocket, shared: &Shared, conn: &Arc<Connection>, mu
                     Some(Err(e)) if is_too_big(&e) => return close(ws, close_code::SIZE, "message too big").await,
                     Some(Err(_)) | None => return,
                 };
-                let (rpc, conn, slot) = (shared.rpc.clone(), conn.clone(), slot.clone());
+                let (rpc, conn, place) = (shared.rpc.clone(), conn.clone(), place.clone());
                 dispatch = Some(spawn_blocking(move || {
                     conn.send(rpc.dispatch(&raw, &conn));
                     // Held until here even if the client is gone, or reconnecting during prompts would use up the threads.
-                    drop(slot);
+                    drop(place);
                 }));
                 continue;
             }
@@ -476,7 +502,7 @@ mod tests {
             loop {
                 match self.open(Some(origin)).await {
                     Ok(socket) => return socket,
-                    Err(status) => assert_eq!(status, 503),
+                    Err(status) => assert!([429, 503].contains(&status), "{status}"),
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -656,6 +682,33 @@ mod tests {
                 again.push(agent.client.open_soon(A).await);
             }
             assert_eq!(agent.client.open(Some(A)).await.err(), Some(503));
+        });
+        agent.server.stop(DEADLINE);
+    }
+
+    #[test]
+    fn a_site_that_is_not_allowed_gets_few_connections() {
+        let agent = agent(|_| {});
+        run(async {
+            let opened = join_all((0..12).map(|_| agent.client.open(Some(B)))).await;
+            let (sockets, refused): (Vec<_>, Vec<_>) = opened.into_iter().partition(Result::is_ok);
+            assert_eq!(sockets.len(), UNPAIRED_LIMIT);
+            assert!(refused.into_iter().all(|r| r.err() == Some(429)));
+            // The other sites do not share its limit, and an allowed one has none.
+            agent.client.open(Some("https://c.example.com")).await.unwrap();
+            let allowed = join_all((0..UNPAIRED_LIMIT + 1).map(|_| agent.client.open(Some(A)))).await;
+            assert!(allowed.iter().all(Result::is_ok));
+
+            // A client that leaves during its prompt keeps its place.
+            let mut sockets: Vec<_> = sockets.into_iter().flatten().collect();
+            let mut prompting = sockets.pop().unwrap();
+            send(&mut prompting, json!({ "id": 1, "method": "agent.hello" })).await;
+            agent.prompted.recv_timeout(DEADLINE).unwrap();
+            drop(prompting);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(agent.client.open(Some(B)).await.err(), Some(429));
+            agent.decide.send(Decision::Refused).unwrap();
+            let _again = agent.client.open_soon(B).await;
         });
         agent.server.stop(DEADLINE);
     }
