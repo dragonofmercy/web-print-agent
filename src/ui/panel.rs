@@ -50,6 +50,7 @@ enum Removal {
 
 pub struct Panel {
     app: Held<App>,
+    system_theme: Option<egui::Theme>,
     recovery_checked: bool,
     removal: Removal,
     confirm_open: bool,
@@ -74,6 +75,7 @@ impl Panel {
         fastframe_icons::install::<Icon>(ctx);
         Self {
             app,
+            system_theme: None,
             recovery_checked: false,
             removal: Removal::All,
             confirm_open: false,
@@ -123,8 +125,14 @@ impl eframe::App for Panel {
         app.geometry.remember(ctx);
         // Before the events, whose notifications depend on it. Windows' own settings may have changed in the meantime.
         let (visible, focused) = ctx.input(|input| (input.viewport().minimized != Some(true), input.focused));
-        if app.state.window_changed(visible, focused) {
+        let back = app.state.window_changed(visible, focused);
+        if back {
             app.refresh();
+        }
+        // winit gives the title bar the theme of Windows again at each change of the system settings.
+        let system_theme = ctx.input(|input| input.raw.system_theme);
+        if std::mem::replace(&mut self.system_theme, system_theme) != system_theme || back {
+            ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Light));
         }
         app.poll();
         if app.quitting {
