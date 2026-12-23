@@ -21,8 +21,6 @@ You need Windows 10 or 11 (64-bit). Administrator rights are not required.
 
 Windows or your antivirus can show a warning, because the setup does not have a paid signing certificate. Download it only from the releases page above.
 
-**If you have a 0.1.x version, uninstall it before you install 0.2.0.** Uninstalling it afterwards would delete the settings of the new version. You will have to allow your websites again.
-
 ## Use
 
 The first time a website wants to print, the agent asks for your permission. Click **Allow** only if you know the site. It can then see the list of your printers and print without asking again.
