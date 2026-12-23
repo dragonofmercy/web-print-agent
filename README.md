@@ -54,7 +54,16 @@ Other computers cannot connect to the agent.
 - [JavaScript client](https://github.com/dragonofmercy/web-print-agent/wiki/JavaScript-Client), to print from your web application
 - [JSON-RPC protocol](https://github.com/dragonofmercy/web-print-agent/wiki/JSON-RPC-Protocol), to write a client in another language
 - [Configuration](https://github.com/dragonofmercy/web-print-agent/wiki/Configuration), to change the ports, the limits or the language
-- [CONTRIBUTING.md](CONTRIBUTING.md), to build the agent from source
+
+### Build from source
+
+With [Rust](https://rustup.rs) (MSVC toolchain) and the C++ build tools of Visual Studio, run this in a copy of the repository:
+
+```sh
+cargo build --release
+```
+
+This writes `target/release/PrintAgent.exe`. To print, it needs `assets/SumatraPDF.exe` copied into the same folder. [CONTRIBUTING.md](CONTRIBUTING.md) has the tests, the TypeScript client and the setup.
 
 ## AI disclaimer
 
