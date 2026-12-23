@@ -177,7 +177,7 @@ impl Panel {
                     (Page::Sites, strings::sites_title(), Icon::Globe),
                     (Page::Settings, strings::settings_title(), Icon::Settings),
                 ] {
-                    if nav.item(SidebarMenuItem::new(label).icon(icon(glyph)).active(current == page)).clicked() {
+                    if nav.item(SidebarMenuItem::new(label).icon(icon(glyph)).active(current == page)).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         chosen = page;
                     }
                 }
