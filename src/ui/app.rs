@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::process::Command;
@@ -330,10 +331,15 @@ impl App {
     }
 
     pub(super) fn open_logs(&self) {
-        let logs = self.services.logs.clone();
+        self.open(self.services.logs.clone());
+    }
+
+    /// Opens a folder, or a web page in the default browser.
+    pub(super) fn open(&self, target: impl Into<OsString>) {
+        let target = target.into();
         let open = move || {
-            if let Err(e) = Command::new("explorer").arg(&logs).spawn() {
-                tracing::warn!("Could not open {}: {e}", logs.display());
+            if let Err(e) = Command::new("explorer").arg(&target).spawn() {
+                tracing::warn!("Could not open {}: {e}", target.display());
             }
         };
         self.changes.push(open, || {});

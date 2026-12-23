@@ -373,8 +373,12 @@ pub fn about() -> &'static str {
     pick("About", "À propos")
 }
 
-pub fn about_text() -> &'static str {
-    pick("Prints on this computer's printers from the websites you authorize.", "Imprime sur les imprimantes de ce poste depuis les sites web que vous autorisez.")
+pub fn about_repository() -> &'static str {
+    pick("GitHub repository", "Dépôt GitHub")
+}
+
+pub fn about_releases() -> &'static str {
+    pick("Latest releases", "Dernières versions")
 }
 
 pub fn copyright() -> &'static str {
@@ -519,7 +523,8 @@ mod tests {
             settings_support().into(),
             settings_logs_hint().into(),
             about().into(),
-            about_text().into(),
+            about_repository().into(),
+            about_releases().into(),
         ]
     }
 }

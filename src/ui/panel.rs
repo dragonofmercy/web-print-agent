@@ -8,7 +8,7 @@ use egui::{Align, CursorIcon, FontData, FontDefinitions, Layout, RichText, Strok
 use fastframe_fonts::{FontSetup, LocalFont, Weight};
 use fastframe_shell::{Held, Lease};
 use fastframe_ui::{
-    AlertDialog, AlertDialogAction, Button, Column, Dialog, Empty, GroupBox, Label, Scrollable, Separator, SettingItem, Sidebar, SidebarCollapsible, SidebarHeader, SidebarMenuItem, Table, TableCell, TableDelegate, Tag, TextRole, Toggle, tokens,
+    AlertDialog, AlertDialogAction, Button, Column, Dialog, Empty, GroupBox, Label, Link, Scrollable, Separator, SettingItem, Sidebar, SidebarCollapsible, SidebarHeader, SidebarMenuItem, Table, TableCell, TableDelegate, Tag, TextRole, Toggle, tokens,
 };
 use windows::Win32::Foundation::SYSTEMTIME;
 
@@ -22,6 +22,8 @@ use crate::strings;
 const MARGIN: f32 = 24.0;
 const EMPTY_ICON: f32 = 48.0;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const REPOSITORY: &str = "https://github.com/dragonofmercy/web-print-agent";
+const RELEASES: &str = "https://github.com/dragonofmercy/web-print-agent/releases";
 
 fastframe_icons::icons! {
     enum Icon {
@@ -167,7 +169,10 @@ impl Panel {
         let mut chosen = current;
         Sidebar::new("navigation").width(200.0).collapsible(SidebarCollapsible::None).show(ui, |nav| {
             nav.header(|nav| {
-                nav.add_header(SidebarHeader::new("PrintAgent").subtitle(strings::version(VERSION)).icon(icon(Icon::Printer)).tile(tile).no_chevron());
+                let header = SidebarHeader::new("PrintAgent").subtitle(strings::version(VERSION)).icon(icon(Icon::Printer)).tile(tile).no_chevron();
+                if nav.add_header(header).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    self.about_open = true;
+                }
             });
             nav.content(|nav| {
                 nav.ui().spacing_mut().item_spacing.y = 2.0;
@@ -384,6 +389,7 @@ impl Panel {
             }
         }
 
+        let mut link = None;
         Dialog::new("about")
             .title("PrintAgent")
             .description(format!("{}\n{}", strings::version(VERSION), strings::copyright()))
@@ -395,8 +401,19 @@ impl Panel {
                 }
             })
             .show(ctx, &mut self.about_open, |ui| {
-                ui.add(Label::new(strings::about_text()));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 24.0;
+                    for (label, url) in [(strings::about_repository(), REPOSITORY), (strings::about_releases(), RELEASES)] {
+                        if ui.add(Link::new(label)).clicked() {
+                            link = Some(url);
+                        }
+                    }
+                });
             });
+        // Not `Link::href`: eframe is built without its `links` feature.
+        if let Some(url) = link {
+            self.app.open(url);
+        }
     }
 }
 
