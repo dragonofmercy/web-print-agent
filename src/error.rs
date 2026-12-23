@@ -15,6 +15,11 @@ impl RpcError {
     pub fn invalid_params(message: impl Into<String>) -> Self {
         Self::new(codes::INVALID_PARAMS, message)
     }
+
+    /// Without details: they stay in the log.
+    pub fn internal() -> Self {
+        Self::new(codes::INTERNAL_ERROR, "Internal error")
+    }
 }
 
 pub mod codes {

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::install::APP_ID;
-use crate::jobs::{JobRecord, JobStatus};
+use crate::jobs::JobRecord;
 use crate::printers::Printer;
 use crate::strings;
 
@@ -21,6 +21,8 @@ pub enum UpdateState {
     Checking,
     UpToDate,
     Ready(String),
+    /// The user asked for the installation and nothing answered yet.
+    Installing,
     Failed,
     Busy,
 }
@@ -95,8 +97,6 @@ pub struct State {
     pub visible: bool,
     pub focused: bool,
     pub update: UpdateState,
-    /// The user asked for the installation and nothing answered yet.
-    pub installing: bool,
     install_failed: bool,
     /// Newest first
     pub prints: Vec<JobRecord>,
@@ -114,7 +114,6 @@ impl State {
             visible: false,
             focused: false,
             update: UpdateState::Idle,
-            installing: false,
             install_failed: false,
             prints: Vec::new(),
             printers: None,
@@ -135,8 +134,7 @@ impl State {
             // Another page loads them when it opens.
             UiEvent::PrintersChanged => (self.visible && self.page == Page::Printers).then_some(Effect::LoadPrinters),
             UiEvent::Update(update) => {
-                self.install_failed = self.installing && update == UpdateState::Failed;
-                self.installing = false;
+                self.install_failed = self.update == UpdateState::Installing && update == UpdateState::Failed;
                 self.update = update;
                 let in_sight = self.visible && self.focused && self.page == Page::Status;
                 if in_sight { None } else { self.update_toast().map(Effect::Notify) }
@@ -153,7 +151,7 @@ impl State {
 
     fn update_toast(&self) -> Option<Toast> {
         let (body, click) = match &self.update {
-            UpdateState::Idle | UpdateState::Checking => return None,
+            UpdateState::Idle | UpdateState::Checking | UpdateState::Installing => return None,
             UpdateState::Ready(version) => (strings::update_ready(version), Click::InstallUpdate),
             UpdateState::UpToDate | UpdateState::Failed | UpdateState::Busy => (self.update_message(), Click::OpenPanel),
         };
@@ -167,7 +165,7 @@ impl State {
 
     /// False when a check or an installation already runs.
     pub fn begin_check(&mut self) -> bool {
-        if self.installing || self.update == UpdateState::Checking {
+        if matches!(self.update, UpdateState::Checking | UpdateState::Installing) {
             return false;
         }
         self.update = UpdateState::Checking;
@@ -176,16 +174,16 @@ impl State {
 
     /// False when an installation already runs.
     pub fn begin_install(&mut self) -> bool {
-        !std::mem::replace(&mut self.installing, true)
+        std::mem::replace(&mut self.update, UpdateState::Installing) != UpdateState::Installing
     }
 
     pub fn update_message(&self) -> String {
         match &self.update {
-            _ if self.installing => strings::update_installing().into(),
             UpdateState::Idle => strings::update_none_yet().into(),
             UpdateState::Checking => strings::update_checking().into(),
             UpdateState::UpToDate => strings::update_up_to_date().into(),
             UpdateState::Ready(version) => strings::update_ready_to_install(version),
+            UpdateState::Installing => strings::update_installing().into(),
             UpdateState::Failed if self.install_failed => strings::update_install_failed().into(),
             UpdateState::Failed => strings::update_failed().into(),
             UpdateState::Busy => strings::update_busy_deferred().into(),
@@ -194,7 +192,7 @@ impl State {
 
     /// The printer whose test page is not finished.
     pub fn testing(&self) -> Option<&str> {
-        let running = |job: &&JobRecord| job.origin == APP_ID && matches!(job.status, JobStatus::Submitted | JobStatus::Printing);
+        let running = |job: &&JobRecord| job.origin == APP_ID && job.status.is_active();
         self.prints.iter().find(running).map(|job| job.printer.as_str())
     }
 }
@@ -202,6 +200,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs::JobStatus;
     use std::time::SystemTime;
     use uuid::Uuid;
 
@@ -338,7 +337,7 @@ mod tests {
         assert!(!state.begin_install());
         assert!(!state.begin_check());
         update(&mut state, UpdateState::Busy);
-        assert!(!state.installing);
+        assert_eq!(state.update, UpdateState::Busy);
         assert!(state.begin_install());
     }
 

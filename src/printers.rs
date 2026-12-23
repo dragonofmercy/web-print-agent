@@ -1,8 +1,9 @@
 use std::slice;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
+use serde::Serialize;
 use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 use windows::Win32::Graphics::Printing::{
     ClosePrinter, EnumPrintersW, GetDefaultPrinterW, GetPrinterW, OpenPrinterW, PRINTER_ATTRIBUTE_WORK_OFFLINE, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W, PRINTER_INFO_4W, PRINTER_STATUS_OFFLINE, PRINTER_STATUS_PAUSED,
@@ -15,9 +16,23 @@ use windows::core::{Error, HSTRING, PCWSTR, PWSTR, Result};
 pub struct Printer {
     pub name: String,
     pub is_default: bool,
-    pub status: &'static str,
+    pub status: PrinterStatus,
     pub paper_sizes: Vec<String>,
     pub bins: Vec<String>,
+}
+
+/// Web pages get these names.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub enum PrinterStatus {
+    Idle,
+    /// A network printer whose server does not answer.
+    Available,
+    Printing,
+    Warmup,
+    #[serde(rename = "Stopped Printing")]
+    Paused,
+    Offline,
+    Unknown,
 }
 
 pub trait Printers: Send + Sync {
@@ -30,18 +45,29 @@ pub trait Printers: Send + Sync {
 /// The printers of the Windows spooler.
 pub struct Spooler;
 
-impl Printers for Spooler {
-    fn list(&self) -> Vec<Printer> {
+impl Spooler {
+    /// Without the paper sizes and the trays, which the drivers are slow to give.
+    pub fn summaries() -> Vec<Printer> {
         let default = default_printer();
         let describe = |name: String| Printer {
             is_default: default.as_ref() == Some(&name),
-            // A network printer whose server does not answer
-            status: status(&name).map_or("Available", |(status, attributes)| status_label(status, attributes)),
-            paper_sizes: capability(&name, DC_PAPERNAMES, 64),
-            bins: capability(&name, DC_BINNAMES, 24),
+            status: status(&name).map_or(PrinterStatus::Available, |(status, attributes)| status_of(status, attributes)),
+            paper_sizes: Vec::new(),
+            bins: Vec::new(),
             name,
         };
         installed().into_iter().map(describe).collect()
+    }
+}
+
+impl Printers for Spooler {
+    fn list(&self) -> Vec<Printer> {
+        let mut printers = Self::summaries();
+        for printer in &mut printers {
+            printer.paper_sizes = capability(&printer.name, DC_PAPERNAMES, 64);
+            printer.bins = capability(&printer.name, DC_BINNAMES, 24);
+        }
+        printers
     }
 
     fn exists(&self, name: &str) -> bool {
@@ -129,19 +155,19 @@ fn until_nul(text: &[u16]) -> String {
     String::from_utf16_lossy(text.split(|c| *c == 0).next().unwrap_or_default())
 }
 
-pub fn status_label(status: u32, attributes: u32) -> &'static str {
+fn status_of(status: u32, attributes: u32) -> PrinterStatus {
     if status & PRINTER_STATUS_OFFLINE != 0 || attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE != 0 {
-        "Offline"
+        PrinterStatus::Offline
     } else if status & PRINTER_STATUS_PAUSED != 0 {
-        "Stopped Printing"
+        PrinterStatus::Paused
     } else if status & PRINTER_STATUS_PRINTING != 0 {
-        "Printing"
+        PrinterStatus::Printing
     } else if status & PRINTER_STATUS_WARMING_UP != 0 {
-        "Warmup"
+        PrinterStatus::Warmup
     } else if status == 0 {
-        "Idle"
+        PrinterStatus::Idle
     } else {
-        "Unknown"
+        PrinterStatus::Unknown
     }
 }
 
@@ -153,25 +179,10 @@ pub fn snapshot() -> Vec<String> {
     names
 }
 
-/// Stops its thread on drop.
-pub struct Watcher {
-    stop: Sender<()>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for Watcher {
-    fn drop(&mut self) {
-        let _ = self.stop.send(());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-/// Calls `changed` each time two successive snapshots differ. Every snapshot is taken on the thread: the spooler can hang.
-pub fn watch(mut snapshot: impl FnMut() -> Vec<String> + Send + 'static, every: Duration, changed: impl Fn() + Send + 'static) -> Watcher {
+/// Calls `changed` each time two successive snapshots differ, until the result is dropped. Every snapshot is taken on the thread: the spooler can hang.
+pub fn watch(mut snapshot: impl FnMut() -> Vec<String> + Send + 'static, every: Duration, changed: impl Fn() + Send + 'static) -> Sender<()> {
     let (stop, stopped) = mpsc::channel();
-    let thread = thread::spawn(move || {
+    thread::spawn(move || {
         let mut last = snapshot();
         while stopped.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {
             let current = snapshot();
@@ -181,7 +192,7 @@ pub fn watch(mut snapshot: impl FnMut() -> Vec<String> + Send + 'static, every: 
             }
         }
     });
-    Watcher { stop, thread: Some(thread) }
+    stop
 }
 
 #[cfg(test)]
@@ -201,7 +212,7 @@ mod tests {
             (PRINTER_STATUS_PAPER_OUT, 0, "Unknown"),
             (PRINTER_STATUS_ERROR, 0, "Unknown"),
         ] {
-            assert_eq!(status_label(status, attributes), label, "{status} {attributes}");
+            assert_eq!(serde_json::to_value(status_of(status, attributes)).unwrap(), label, "{status} {attributes}");
         }
     }
 
@@ -214,7 +225,6 @@ mod tests {
             assert!(!printer.name.is_empty());
             assert!(Spooler.exists(&printer.name));
             assert!(Spooler.exists(&printer.name.to_uppercase()));
-            assert!(["Idle", "Printing", "Warmup", "Stopped Printing", "Offline", "Unknown", "Available"].contains(&printer.status));
             for names in [&printer.paper_sizes, &printer.bins] {
                 assert!(names.iter().enumerate().all(|(i, name)| !name.trim().is_empty() && !names[..i].contains(name)));
             }
@@ -246,9 +256,8 @@ mod tests {
             feed.send(name).unwrap();
             assert_eq!(calls.try_iter().count(), expected, "{name}");
         }
-        let stopping = thread::spawn(move || drop(watcher));
+        drop(watcher);
         while feed.send("a").is_ok() {}
-        stopping.join().unwrap();
         // The callback is gone, so no call can follow.
         assert_eq!(calls.recv(), Err(mpsc::RecvError));
     }

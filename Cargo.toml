@@ -2,6 +2,7 @@
 name = "printagent"
 version = "0.2.0"
 edition = "2024"
+repository = "https://github.com/dragonofmercy/web-print-agent"
 publish = false
 
 [lib]

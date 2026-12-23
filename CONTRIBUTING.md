@@ -52,7 +52,7 @@ Copy-Item target\release\PrintAgent.exe, assets\SumatraPDF.exe, assets\SUMATRAPD
 & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /WX /INPUTCHARSET UTF8 /DVERSION=<version> "/DSRCDIR=$PWD\publish" "/DOUTFILE=$PWD\publish\PrintAgent-<version>-setup.exe" installer\PrintAgent.nsi
 ```
 
-The official releases are built and signed by the maintainer, with a script and a private key that are not in the repository. To publish updates of your own fork, create a key with `minisign -G -E -W` (Ed25519, no password), then change `PUBLIC_KEY` and `FEED_URL` in `src/feed.rs`. The release must hold the setup, its signature made with `-t "file:PrintAgent-<version>-setup.exe"`, and a `latest.json` like the one of the [latest release](https://github.com/dragonofmercy/web-print-agent/releases/latest).
+The official releases are built and signed by the maintainer, with a script and a private key that are not in the repository. To publish updates of your own fork, create a key with `minisign -G -E -W` (Ed25519, no password), then change `PUBLIC_KEY` in `src/feed.rs` and `repository` in `Cargo.toml`. The release must hold the setup, its signature made with `-t "file:PrintAgent-<version>-setup.exe"`, and a `latest.json` like the one of the [latest release](https://github.com/dragonofmercy/web-print-agent/releases/latest).
 
 ## Demo page
 

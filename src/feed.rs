@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use minisign_verify::{PublicKey, Signature};
 use serde_json::Value;
 
-pub const FEED_URL: &str = "https://github.com/dragonofmercy/web-print-agent/releases/latest/download/latest.json";
+pub const FEED_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest/download/latest.json");
 pub const PUBLIC_KEY: &str = "RWSZ6yHauPosaBc0fmqYcHlw/cXpPySH1V2u2ICeeR2xQ4KStJlWKdeI";
 
 #[derive(Debug, Clone, PartialEq)]

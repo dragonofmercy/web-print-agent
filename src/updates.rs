@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{env, thread};
 
@@ -206,7 +206,7 @@ impl Updater {
         if !manual && !self.store.load().auto_update {
             return;
         }
-        let mut announced = lock(&self.announced);
+        let mut announced = crate::lock(&self.announced);
         let staged = if self.client.installed() { self.client.stage_latest() } else { Err("this copy is not installed".into()) };
         let known = matches!(&staged, Ok(Some(version)) if announced.as_ref() == Some(version));
         if let Ok(Some(version)) = &staged {
@@ -232,7 +232,7 @@ impl Updater {
             tracing::warn!("Update not started: this copy is not installed");
             return self.ui.failed();
         }
-        let mut applied = lock(&self.applied);
+        let mut applied = crate::lock(&self.applied);
         if *applied {
             return;
         }
@@ -265,11 +265,6 @@ impl Updater {
             }
         });
     }
-}
-
-/// The data stays valid when a callback panics.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// True when the setup of a pending update started: the caller exits.

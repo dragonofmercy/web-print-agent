@@ -2,10 +2,12 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, panic, process, thread};
 
+use fastframe_autostart::START_HIDDEN;
 use fastframe_instance::{Claim, Guard, Slot};
 use fastframe_tray::Tray;
 use serde_json::json;
@@ -21,21 +23,19 @@ use crate::jobs::{JobRecord, JobStatus, Jobs};
 use crate::options::Options;
 use crate::pairing::Pairing;
 use crate::paths::Paths;
-use crate::printers::Watcher;
 use crate::rpc::Rpc;
-use crate::server::{Server, ServerConfig};
+use crate::server::Server;
 use crate::sumatra::Sumatra;
 use crate::ui::app::{self, Inbox, Services, UiEvent, UiHandle};
 use crate::ui::dialogs::{self, DialogPairingUi};
-use crate::ui::worker::within;
 use crate::updates::{Feed, Updater, apply_pending_at_startup};
 use crate::{cert, install, paths, printers, strings};
 
 const QUIT_LIMIT: Duration = Duration::from_secs(30);
-const WATCHER_STOP_LIMIT: Duration = Duration::from_secs(2);
 const SERVER_STOP_LIMIT: Duration = Duration::from_secs(3);
-/// With the other limits, less than `QUIT_LIMIT`.
 const PRINT_END_LIMIT: Duration = Duration::from_secs(20);
+// `--quit` waits for all of them.
+const _: () = assert!(app::CHANGES_LIMIT.as_secs() + SERVER_STOP_LIMIT.as_secs() + PRINT_END_LIMIT.as_secs() < QUIT_LIMIT.as_secs());
 
 #[derive(Debug, PartialEq)]
 enum Command {
@@ -57,7 +57,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> Command {
     } else if has("--unregister") {
         Command::Unregister
     } else {
-        Command::Run { hidden: has("--start-hidden") }
+        Command::Run { hidden: has(START_HIDDEN) }
     }
 }
 
@@ -192,7 +192,8 @@ struct Agent {
     services: Services,
     /// Taken out to be stopped, whoever else still refers to it.
     server: Arc<Mutex<Option<Server>>>,
-    watcher: Watcher,
+    /// Watches the printers until it is dropped.
+    watcher: Sender<()>,
 }
 
 /// Starts everything but the panel. `None` when the setup of an update takes over.
@@ -214,7 +215,8 @@ fn start(handle: &UiHandle) -> Result<Option<Agent>, String> {
         tracing::info!("Leaving the place to the setup of the update");
         return Ok(None);
     }
-    paths::clean_orphan_pdfs(&env::temp_dir());
+    // A full TEMP folder takes long to list.
+    thread::spawn(|| paths::clean_orphan_pdfs(&env::temp_dir()));
     let cert = cert::ensure(&paths)?;
     let tray = app::tray(handle);
     store.on_save({
@@ -229,13 +231,7 @@ fn start(handle: &UiHandle) -> Result<Option<Agent>, String> {
         jobs: jobs.clone(),
         max_pdf_bytes: options.max_message_bytes,
     };
-    let config = ServerConfig {
-        ports: options.port_range,
-        max_message_bytes: options.max_message_bytes,
-        max_connections: options.max_active_connections,
-        allow_insecure_origins: options.allow_insecure_origins,
-    };
-    let server = Server::start(config, &cert, Arc::new(rpc), store.clone())?;
+    let server = Server::start(&options, &cert, Arc::new(rpc), store.clone())?;
     let port = server.port;
     let server = Arc::new(Mutex::new(Some(server)));
     tracing::info!("Listening on wss://127.0.0.1:{port}");
@@ -247,7 +243,7 @@ fn start(handle: &UiHandle) -> Result<Option<Agent>, String> {
     let watcher = printers::watch(printers::snapshot, Duration::from_secs(2), {
         let (server, handle) = (server.clone(), handle.clone());
         move || {
-            if let Some(server) = &*server.lock().unwrap_or_else(PoisonError::into_inner) {
+            if let Some(server) = &*crate::lock(&server) {
                 server.broadcast_to_paired("printers.changed", json!({}));
             }
             handle.send(UiEvent::PrintersChanged);
@@ -279,11 +275,8 @@ impl Agent {
         app::run(self.tray, handle, inbox, self.services);
 
         tracing::info!("Quitting");
-        let watcher = self.watcher;
-        if !within(WATCHER_STOP_LIMIT, move || drop(watcher)) {
-            tracing::warn!("The spooler does not answer");
-        }
-        let server = self.server.lock().unwrap_or_else(PoisonError::into_inner).take();
+        drop(self.watcher);
+        let server = crate::lock(&self.server).take();
         if let Some(server) = server {
             server.stop(SERVER_STOP_LIMIT);
         }
@@ -353,6 +346,15 @@ mod tests {
         for other in ["--Quit", "-quit", "quit", "--quit=1", "--unregister ", "/unregister", "--start-hidden2", ""] {
             assert_eq!(parse(&[other]), Command::Run { hidden: false }, "{other}");
         }
+    }
+
+    #[test]
+    fn the_setup_agrees_with_the_agent() {
+        let setup = include_str!("../installer/PrintAgent.nsi");
+        assert!(setup.contains(&format!("!define UNINSTALL_KEY \"{}\"", install::UNINSTALL_KEY)));
+        assert!(setup.contains(&format!("PrintAgent.exe\" {START_HIDDEN}'")));
+        let wait = setup.split_once("WaitForSingleObject(p r1, i ").and_then(|(_, rest)| rest.split_once(')')).unwrap().0;
+        assert!(Duration::from_millis(wait.parse().unwrap()) > QUIT_LIMIT, "{wait}");
     }
 
     #[test]

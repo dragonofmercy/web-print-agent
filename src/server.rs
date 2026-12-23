@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axum::Router;
@@ -32,6 +32,7 @@ use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 use crate::cert::Cert;
 use crate::config::ConfigStore;
 use crate::conn::Connection;
+use crate::options::Options;
 use crate::origin::{self, Access};
 use crate::rpc::Rpc;
 
@@ -41,13 +42,6 @@ const PING_INTERVAL: Duration = Duration::from_secs(30);
 const SEND_LIMIT: Duration = Duration::from_secs(30);
 /// How long a client may take to close its side once the agent has closed its own.
 const LINGER: Duration = Duration::from_secs(5);
-
-pub struct ServerConfig {
-    pub ports: Vec<u16>,
-    pub max_message_bytes: usize,
-    pub max_connections: usize,
-    pub allow_insecure_origins: bool,
-}
 
 /// The TLS WebSocket server. End it with `stop`: a plain drop waits for the prompts on screen.
 pub struct Server {
@@ -69,18 +63,18 @@ struct Shared {
 }
 
 impl Server {
-    pub fn start(config: ServerConfig, cert: &Cert, rpc: Arc<Rpc>, store: Arc<ConfigStore>) -> Result<Self, String> {
+    pub fn start(options: &Options, cert: &Cert, rpc: Arc<Rpc>, store: Arc<ConfigStore>) -> Result<Self, String> {
         let key = PrivatePkcs8KeyDer::from(cert.key_der.clone()).into();
         let tls = rustls::ServerConfig::builder_with_provider(crypto())
             .with_safe_default_protocol_versions()
             .and_then(|tls| tls.with_no_client_auth().with_single_cert(vec![cert.cert_der.clone().into()], key))
             .map_err(|e| format!("Could not use the certificate: {e}"))?;
-        let listener = bind(&config.ports)?;
+        let listener = bind(&options.port_range)?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         // A dispatch may block for the whole prompt timeout. Each one holds a slot, so this many threads are always enough.
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(config.max_connections.max(1))
+            .max_blocking_threads(options.max_active_connections.max(1))
             .enable_all()
             .build()
             .map_err(|e| format!("Could not start the server: {e}"))?;
@@ -91,9 +85,9 @@ impl Server {
         let shared = Arc::new(Shared {
             rpc,
             store,
-            max_message_bytes: config.max_message_bytes,
-            allow_insecure_origins: config.allow_insecure_origins,
-            slots: Arc::new(Semaphore::new(config.max_connections.min(Semaphore::MAX_PERMITS))),
+            max_message_bytes: options.max_message_bytes,
+            allow_insecure_origins: options.allow_insecure_origins,
+            slots: Arc::new(Semaphore::new(options.max_active_connections.min(Semaphore::MAX_PERMITS))),
             connections: Mutex::default(),
             stopping: watch::Sender::new(false),
         });
@@ -123,7 +117,7 @@ impl Server {
 
 impl Shared {
     fn connections(&self) -> MutexGuard<'_, HashMap<u64, Arc<Connection>>> {
-        self.connections.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.connections)
     }
 }
 
@@ -418,14 +412,9 @@ mod tests {
     }
 
     /// `A` is allowed, `B` is not. The default limits are the ones of the agent.
-    fn agent(change: impl FnOnce(&mut ServerConfig)) -> Agent {
-        let mut config = ServerConfig {
-            ports: vec![0],
-            max_message_bytes: 20 * MIB,
-            max_connections: 32,
-            allow_insecure_origins: false,
-        };
-        change(&mut config);
+    fn agent(change: impl FnOnce(&mut Options)) -> Agent {
+        let mut options = Options { port_range: vec![0], ..Options::default() };
+        change(&mut options);
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(ConfigStore::new(dir.path().join("config.json")));
         store.update(|c| c.allowed_origins.push(A.into())).unwrap();
@@ -435,14 +424,14 @@ mod tests {
             pairing: Pairing::new(store.clone(), Arc::new(ui), Duration::ZERO, DEADLINE),
             printers: Arc::new(NoPrinter),
             jobs: Jobs::new(Arc::new(runner), dir.path().join("temp"), 5, 100, Box::new(|_| {})),
-            max_pdf_bytes: config.max_message_bytes,
+            max_pdf_bytes: options.max_message_bytes,
         });
         let cert = cert::ensure(&Paths::new(dir.path().into())).unwrap();
         let mut roots = RootCertStore::empty();
         roots.add(cert.cert_der.clone().into()).unwrap();
         let tls = ClientConfig::builder_with_provider(crypto()).with_safe_default_protocol_versions().unwrap();
         let tls = TlsConnector::from(Arc::new(tls.with_root_certificates(roots).with_no_client_auth()));
-        let server = Server::start(config, &cert, rpc, store.clone()).unwrap();
+        let server = Server::start(&options, &cert, rpc, store.clone()).unwrap();
         let client = Client { port: server.port, tls };
         Agent {
             prompted,
@@ -648,7 +637,7 @@ mod tests {
 
     #[test]
     fn connection_limit_holds_and_frees_itself() {
-        let agent = agent(|c| c.max_connections = 3);
+        let agent = agent(|c| c.max_active_connections = 3);
         run(async {
             let opened = join_all((0..12).map(|_| agent.client.open(Some(A)))).await;
             let (sockets, refused): (Vec<_>, Vec<_>) = opened.into_iter().partition(Result::is_ok);
@@ -673,7 +662,7 @@ mod tests {
 
     #[test]
     fn open_prompts_do_not_block_the_other_connections() {
-        let agent = agent(|c| c.max_connections = 4);
+        let agent = agent(|c| c.max_active_connections = 4);
         run(async {
             let mut waiting = Vec::new();
             for n in 0..3 {
@@ -815,7 +804,7 @@ mod tests {
     fn next_port_is_used_when_one_is_taken() {
         let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = taken.local_addr().unwrap().port();
-        let agent = agent(|c| c.ports = vec![port, 0]);
+        let agent = agent(|c| c.port_range = vec![port, 0]);
         assert_ne!(agent.server.port, port);
         run(async { assert!(agent.client.open(Some(A)).await.is_ok()) });
 

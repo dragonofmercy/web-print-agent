@@ -17,13 +17,14 @@ use super::state::{Page, UpdateState};
 use super::{look, time};
 use crate::install::APP_ID;
 use crate::jobs::{JobRecord, JobStatus};
+use crate::printers::PrinterStatus;
 use crate::strings;
 
 const MARGIN: f32 = 24.0;
 const EMPTY_ICON: f32 = 48.0;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const REPOSITORY: &str = "https://github.com/dragonofmercy/web-print-agent";
-const RELEASES: &str = "https://github.com/dragonofmercy/web-print-agent/releases";
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 
 fastframe_icons::icons! {
     enum Icon {
@@ -130,11 +131,11 @@ impl eframe::App for Panel {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         // eframe shows the window only after its first frame, so focus waits for the next ones.
-        let opening = ctx.cumulative_frame_nr() < 3;
-        if opening {
+        let frame_nr = ctx.cumulative_frame_nr();
+        if frame_nr < 3 {
             ctx.request_repaint();
         }
-        if std::mem::take(&mut app.show) || (opening && ctx.cumulative_frame_nr() == 2) {
+        if std::mem::take(&mut app.show) || frame_nr == 2 {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
@@ -222,7 +223,7 @@ impl Panel {
             });
             ui.add(Separator::horizontal());
             SettingItem::new(strings::version(VERSION)).description(state.update_message()).show(ui, |ui| match state.update {
-                _ if state.installing => {
+                UpdateState::Installing => {
                     ui.add(Button::primary(strings::status_install()).loading(true));
                 }
                 UpdateState::Ready(_) | UpdateState::Busy => install = ui.add(Button::primary(strings::status_install())).clicked(),
@@ -288,9 +289,9 @@ impl Panel {
                     }
                     let status = strings::printer_status(printer.status);
                     ui.add(match printer.status {
-                        "Offline" | "Stopped Printing" => Tag::danger(status),
-                        "Unknown" => Tag::new(status),
-                        _ => Tag::success(status),
+                        PrinterStatus::Offline | PrinterStatus::Paused => Tag::danger(status),
+                        PrinterStatus::Unknown => Tag::new(status),
+                        PrinterStatus::Idle | PrinterStatus::Available | PrinterStatus::Printing | PrinterStatus::Warmup => Tag::success(status),
                     });
                     if printer.is_default {
                         ui.add(Tag::new(strings::printer_default()));

@@ -177,7 +177,7 @@ Function Relaunch
 FunctionEnd
 
 Section "Install"
-  ; The updating agent passes its pid. It can take 27 s to end its prints; past the limit, CloseAgent goes on.
+  ; The updating agent passes its pid. It can take 25 s to end its prints; past the limit, CloseAgent goes on.
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/WAITPID=" $R1

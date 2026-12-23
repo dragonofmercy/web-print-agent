@@ -1,13 +1,13 @@
-use std::collections::VecDeque;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::SystemTime;
 
+use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -15,7 +15,8 @@ use crate::conn::Connection;
 use crate::error::{RpcError, codes};
 use crate::sumatra::{PrintOptions, Runner};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Web pages get these names.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum JobStatus {
     Submitted,
     Printing,
@@ -24,13 +25,8 @@ pub enum JobStatus {
 }
 
 impl JobStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Submitted => "Submitted",
-            Self::Printing => "Printing",
-            Self::Completed => "Completed",
-            Self::Failed => "Failed",
-        }
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Submitted | Self::Printing)
     }
 }
 
@@ -54,7 +50,8 @@ pub struct Jobs {
     max_per_connection: usize,
     changed: Box<dyn Fn(&JobRecord) + Send + Sync>,
     queue: SyncSender<Job>,
-    state: Mutex<State>,
+    /// In submission order.
+    records: Mutex<Vec<JobRecord>>,
 }
 
 struct Job {
@@ -63,14 +60,6 @@ struct Job {
     pdf: PathBuf,
     options: PrintOptions,
     conn: Arc<Connection>,
-}
-
-#[derive(Default)]
-struct State {
-    /// In submission order.
-    records: Vec<JobRecord>,
-    /// In the order they ended.
-    finished: VecDeque<Uuid>,
 }
 
 impl Jobs {
@@ -85,7 +74,7 @@ impl Jobs {
             max_per_connection,
             changed,
             queue,
-            state: Mutex::default(),
+            records: Mutex::default(),
         });
         // The worker holds the queue too, so it runs until the process ends.
         thread::spawn({
@@ -111,22 +100,18 @@ impl Jobs {
             tracing::error!("Could not write {}: {e}", path.display());
             let _ = fs::remove_file(&path);
             conn.active_jobs.fetch_sub(1, Ordering::SeqCst);
-            return Err(RpcError::new(codes::INTERNAL_ERROR, "Internal error"));
+            return Err(RpcError::internal());
         }
 
-        let record = {
-            let mut state = self.state();
-            let record = JobRecord {
-                id,
-                time: SystemTime::now(),
-                origin: conn.origin.clone(),
-                printer: printer.into(),
-                status: JobStatus::Submitted,
-                error: None,
-            };
-            state.records.push(record.clone());
-            record
+        let record = JobRecord {
+            id,
+            time: SystemTime::now(),
+            origin: conn.origin.clone(),
+            printer: printer.into(),
+            status: JobStatus::Submitted,
+            error: None,
         };
+        self.records().push(record.clone());
         self.publish(&record, conn);
         let job = Job {
             id,
@@ -158,17 +143,16 @@ impl Jobs {
 
     fn set_status(&self, job: &Job, status: JobStatus, error: Option<String>) {
         let record = {
-            let mut state = self.state();
-            let record = state.records.iter_mut().find(|r| r.id == job.id).expect("active jobs are never purged");
+            let mut records = self.records();
+            let record = records.iter_mut().find(|r| r.id == job.id).expect("active jobs are never purged");
             record.status = status;
             record.error = error;
             let record = record.clone();
-            if status != JobStatus::Printing {
-                state.finished.push_back(job.id);
-                if state.finished.len() > KEPT_FINISHED {
-                    let oldest = state.finished.pop_front();
-                    state.records.retain(|r| Some(r.id) != oldest);
-                }
+            let finished = |r: &JobRecord| !r.status.is_active();
+            if records.iter().filter(|r| finished(r)).count() > KEPT_FINISHED
+                && let Some(oldest) = records.iter().position(finished)
+            {
+                records.remove(oldest);
             }
             record
         };
@@ -177,7 +161,7 @@ impl Jobs {
 
     /// Called without the lock: `changed` may read the jobs.
     fn publish(&self, record: &JobRecord, conn: &Connection) {
-        let mut params = json!({ "jobId": record.id.to_string(), "status": record.status.as_str() });
+        let mut params = json!({ "jobId": record.id.to_string(), "status": record.status });
         if let Some(error) = &record.error {
             params["error"] = error.as_str().into();
         }
@@ -187,23 +171,22 @@ impl Jobs {
         }
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn records(&self) -> MutexGuard<'_, Vec<JobRecord>> {
+        crate::lock(&self.records)
     }
 
     pub fn status(&self, id: &Uuid) -> Option<(JobStatus, Option<String>)> {
-        self.state().records.iter().find(|r| r.id == *id).map(|r| (r.status, r.error.clone()))
+        self.records().iter().find(|r| r.id == *id).map(|r| (r.status, r.error.clone()))
     }
 
     /// Newest first, at most 50.
     pub fn recent(&self) -> Vec<JobRecord> {
-        self.state().records.iter().rev().take(RECENT).cloned().collect()
+        self.records().iter().rev().take(RECENT).cloned().collect()
     }
 
     /// True while a job is queued or printing.
     pub fn has_active(&self) -> bool {
-        let state = self.state();
-        state.records.len() > state.finished.len()
+        self.records().iter().any(|r| r.status.is_active())
     }
 }
 

@@ -58,7 +58,7 @@ export class PrintAgent {
   private opts: Required<PrintAgentOptions>;
   private ws: WebSocket | null = null;
   private nextId = 1;
-  private pending = new Map<number | string, { resolve: (v: any) => void; reject: (e: any) => void }>();
+  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>();
   private listeners = new Map<EventName, EventListener[]>();
   private reconnectDelay: number;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
@@ -169,10 +169,8 @@ export class PrintAgent {
       return;
     }
 
-    if (typeof msg.method === 'string') {
-      if (msg.method === 'job.statusChanged' || msg.method === 'printers.changed') {
-        this.emit(msg.method as EventName, msg.params ?? null);
-      }
+    if (msg.method === 'job.statusChanged' || msg.method === 'printers.changed') {
+      this.emit(msg.method, msg.params ?? null);
     }
   }
 

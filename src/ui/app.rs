@@ -30,13 +30,13 @@ use crate::config::{Config, ConfigStore};
 use crate::conn::Connection;
 use crate::install::{APP_ID, autostart};
 use crate::jobs::Jobs;
-use crate::printers::{Printer, Printers, Spooler};
+use crate::printers::{Printer, Spooler};
 use crate::strings;
 use crate::sumatra::PrintOptions;
 use crate::updates::{UpdateUi, Updater};
 
 /// Enough for a few settings, which are small files and registry values.
-const CHANGES_LIMIT: Duration = Duration::from_secs(2);
+pub(crate) const CHANGES_LIMIT: Duration = Duration::from_secs(2);
 const TEST_PAGE: &[u8] = include_bytes!("../../assets/test-page.pdf");
 
 enum Message {
@@ -361,7 +361,7 @@ impl App {
     fn load_printers(&mut self) {
         if let Some(id) = self.listing.begin(Instant::now()) {
             let handle = self.handle.clone();
-            thread::spawn(move || guard(|| handle.post(Message::Printers(id, Some(Spooler.list()))), || handle.post(Message::Printers(id, None))));
+            thread::spawn(move || guard(|| handle.post(Message::Printers(id, Some(Spooler::summaries()))), || handle.post(Message::Printers(id, None))));
         }
     }
 

@@ -4,7 +4,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -148,7 +148,7 @@ pub fn run_with_timeout(mut command: Command, timeout: Duration) -> Result<RunRe
             let _done = done;
             let mut chunk = [0; 4096];
             while let Ok(n @ 1..) = pipe.read(&mut chunk) {
-                let mut kept = stderr.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut kept = crate::lock(&stderr);
                 let room = STDERR_LIMIT - kept.len();
                 kept.extend_from_slice(&chunk[..n.min(room)]);
             }
@@ -169,7 +169,7 @@ pub fn run_with_timeout(mut command: Command, timeout: Duration) -> Result<RunRe
     }
     // A grandchild can hold the pipe open long after the child.
     let _ = drained.recv_timeout(Duration::from_secs(1));
-    let stderr = String::from_utf8_lossy(&stderr.lock().unwrap_or_else(PoisonError::into_inner)).into_owned();
+    let stderr = String::from_utf8_lossy(&crate::lock(&stderr)).into_owned();
 
     if exited {
         let status = child.wait().map_err(|e| e.to_string())?;

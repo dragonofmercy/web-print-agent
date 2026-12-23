@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
@@ -94,7 +94,7 @@ impl ConfigStore {
 
     /// The lock guards the file, not data in memory, so a panic in an `update` closure leaves nothing inconsistent.
     fn guard(&self) -> MutexGuard<'_, ()> {
-        self.lock.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.lock)
     }
 
     /// Missing or empty gives the defaults. The outer error is an unreadable file, the inner one a file that does not parse.

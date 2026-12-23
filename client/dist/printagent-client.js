@@ -118,10 +118,8 @@ var PrintAgent = class {
       else handler.resolve(msg.result);
       return;
     }
-    if (typeof msg.method === "string") {
-      if (msg.method === "job.statusChanged" || msg.method === "printers.changed") {
-        this.emit(msg.method, msg.params ?? null);
-      }
+    if (msg.method === "job.statusChanged" || msg.method === "printers.changed") {
+      this.emit(msg.method, msg.params ?? null);
     }
   }
   scheduleReconnect() {

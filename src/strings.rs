@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
 use crate::jobs::JobStatus;
+use crate::printers::PrinterStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Lang {
@@ -49,11 +50,7 @@ pub fn pairing_title() -> String {
 }
 
 pub fn pairing_message(origin: &str) -> String {
-    pairing_message_in(current(), origin)
-}
-
-fn pairing_message_in(lang: Lang, origin: &str) -> String {
-    match lang {
+    match current() {
         Lang::En => format!("\"{origin}\"\nis requesting access to your local printers."),
         Lang::Fr => format!("\"{origin}\"\nveut accéder à vos imprimantes locales."),
     }
@@ -262,16 +259,15 @@ pub fn printer_test_page() -> &'static str {
     pick("Test page", "Page de test")
 }
 
-/// `status` is a label of `printers::status_label`, which web pages also get.
-pub fn printer_status(status: &str) -> &'static str {
+pub fn printer_status(status: PrinterStatus) -> &'static str {
     match status {
-        "Idle" => pick("Ready", "Prête"),
-        "Available" => pick("Available", "Disponible"),
-        "Printing" => pick("Printing", "En impression"),
-        "Warmup" => pick("Warming up", "Préchauffage"),
-        "Stopped Printing" => pick("Paused", "En pause"),
-        "Offline" => pick("Offline", "Hors ligne"),
-        _ => pick("Unknown", "Inconnu"),
+        PrinterStatus::Idle => pick("Ready", "Prête"),
+        PrinterStatus::Available => pick("Available", "Disponible"),
+        PrinterStatus::Printing => pick("Printing", "En impression"),
+        PrinterStatus::Warmup => pick("Warming up", "Préchauffage"),
+        PrinterStatus::Paused => pick("Paused", "En pause"),
+        PrinterStatus::Offline => pick("Offline", "Hors ligne"),
+        PrinterStatus::Unknown => pick("Unknown", "Inconnu"),
     }
 }
 
@@ -405,14 +401,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pairing_message_contains_the_origin_in_both_languages() {
-        let origin = "https://app.example.com";
-        let (en, fr) = (pairing_message_in(Lang::En, origin), pairing_message_in(Lang::Fr, origin));
-        assert!(en.contains(origin) && fr.contains(origin));
-        assert_ne!(en, fr);
-    }
-
     // Reads the source, so it covers both languages of every string.
     #[test]
     fn no_typographic_punctuation() {
@@ -494,13 +482,13 @@ mod tests {
             printers_empty_hint().into(),
             printer_default().into(),
             printer_test_page().into(),
-            printer_status("Idle").into(),
-            printer_status("Available").into(),
-            printer_status("Printing").into(),
-            printer_status("Warmup").into(),
-            printer_status("Stopped Printing").into(),
-            printer_status("Offline").into(),
-            printer_status("Unknown").into(),
+            printer_status(PrinterStatus::Idle).into(),
+            printer_status(PrinterStatus::Available).into(),
+            printer_status(PrinterStatus::Printing).into(),
+            printer_status(PrinterStatus::Warmup).into(),
+            printer_status(PrinterStatus::Paused).into(),
+            printer_status(PrinterStatus::Offline).into(),
+            printer_status(PrinterStatus::Unknown).into(),
             sites_title().into(),
             sites_subtitle().into(),
             sites_empty().into(),

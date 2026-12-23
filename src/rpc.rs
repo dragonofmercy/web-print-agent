@@ -98,7 +98,7 @@ impl Rpc {
         let request: Request = serde_json::from_str(raw).unwrap_or_default();
         let outcome = catch_unwind(AssertUnwindSafe(|| self.call(&request, conn))).unwrap_or_else(|_| {
             tracing::error!("A request from {} panicked", conn.origin);
-            Err(internal_error())
+            Err(RpcError::internal())
         });
         let (result, error) = match outcome {
             Ok(result) => (Some(result), None),
@@ -142,7 +142,7 @@ impl Rpc {
         }
         // The approval could not be saved. A success here would be contradicted by every later call.
         if !self.pairing.is_allowed(&conn.origin) {
-            return Err(internal_error());
+            return Err(RpcError::internal());
         }
         conn.paired.store(true, Ordering::SeqCst);
         Ok(json!({
@@ -189,16 +189,12 @@ impl Rpc {
         let id = params.get("jobId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid_params("Missing or invalid 'jobId'."))?;
         let id = Uuid::parse_str(id).map_err(|_| RpcError::invalid_params("Invalid jobId format."))?;
         let (status, error) = self.jobs.status(&id).ok_or_else(|| RpcError::new(codes::JOB_NOT_FOUND, format!("Job {id} not found.")))?;
-        let mut result = json!({ "status": status.as_str() });
+        let mut result = json!({ "status": status });
         if let Some(error) = error {
             result["error"] = error.into();
         }
         Ok(result)
     }
-}
-
-fn internal_error() -> RpcError {
-    RpcError::new(codes::INTERNAL_ERROR, "Internal error")
 }
 
 fn not_authorized() -> RpcError {
@@ -267,7 +263,7 @@ mod tests {
     use super::*;
     use crate::config::ConfigStore;
     use crate::pairing::{Decision, PairingUi};
-    use crate::printers::Printer;
+    use crate::printers::{Printer, PrinterStatus};
     use crate::sumatra::{RunResult, Runner};
     use base64::prelude::BASE64_STANDARD;
     use serde_json::json;
@@ -303,7 +299,7 @@ mod tests {
             let printer = |name: &str, is_default| Printer {
                 name: name.into(),
                 is_default,
-                status: "Idle",
+                status: PrinterStatus::Idle,
                 paper_sizes: vec!["A4".into()],
                 bins: vec!["Tray 1".into()],
             };
