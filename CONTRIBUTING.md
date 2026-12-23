@@ -10,7 +10,6 @@ How to build Web Print Agent from source, test it and prepare a release. The [wi
 | `assets/`           | Icons, SumatraPDF and its notice, test page. |
 | `installer/`        | NSIS setup script, and [SMOKE.md](installer/SMOKE.md), the manual test checklist. |
 | `client/`           | TypeScript client (no npm publish, copy the files) and its demo page. |
-| `Build-Release.ps1` | Builds the setup and the update feed. |
 
 ## Build
 
@@ -45,23 +44,15 @@ This writes `client/dist/printagent-client.js` and `printagent-client.d.ts`. Bot
 
 ### Build the setup
 
+The setup needs [NSIS 3](https://nsis.sourceforge.io): `winget install NSIS.NSIS`. After `cargo build --release`, put the files to install in one folder, then run `makensis`:
+
 ```powershell
-.\Build-Release.ps1
+New-Item -ItemType Directory -Force publish | Out-Null
+Copy-Item target\release\PrintAgent.exe, assets\SumatraPDF.exe, assets\SUMATRAPDF-NOTICE.txt, THIRD-PARTY-NOTICES.md publish
+& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /WX /INPUTCHARSET UTF8 /DVERSION=<version> "/DSRCDIR=$PWD\publish" "/DOUTFILE=$PWD\publish\PrintAgent-<version>-setup.exe" installer\PrintAgent.nsi
 ```
 
-The script needs PowerShell 7.3 or later and:
-
-- [NSIS 3](https://nsis.sourceforge.io): `winget install NSIS.NSIS`
-- [minisign 2.x](https://jedisct1.github.io/minisign/): `winget install jedisct1.minisign`
-- the private key that signs the updates, at `..\keys\updater.key`, outside the repository
-
-It reads the version from `Cargo.toml` and writes three files to `Releases\`:
-
-- `PrintAgent-<version>-setup.exe`, the setup
-- `PrintAgent-<version>-setup.exe.sig`, its minisign signature
-- `latest.json`, the update feed
-
-It does not tag, push or publish anything. To publish updates of your own fork, create a key with `minisign -G -E -W` (Ed25519, no password), then change `PUBLIC_KEY` and `FEED_URL` in `src/feed.rs` and the download address in `Build-Release.ps1`.
+The official releases are built and signed by the maintainer, with a script and a private key that are not in the repository. To publish updates of your own fork, create a key with `minisign -G -E -W` (Ed25519, no password), then change `PUBLIC_KEY` and `FEED_URL` in `src/feed.rs`. The release must hold the setup, its signature made with `-t "file:PrintAgent-<version>-setup.exe"`, and a `latest.json` like the one of the [latest release](https://github.com/dragonofmercy/web-print-agent/releases/latest).
 
 ## Demo page
 

@@ -2,7 +2,7 @@
 
 # Manual test checklist
 
-To follow by hand before a release. The commands are for PowerShell 7, from the root of the repository. Use the same window for the whole list, or run this block again in a new one:
+To follow by hand before a release. The commands are for PowerShell 7, from the root of the repository. The release script and its output are one folder above, outside the repository. Use the same window for the whole list, or run this block again in a new one:
 
 ```powershell
 $app   = "$env:LOCALAPPDATA\Programs\PrintAgent"
@@ -17,12 +17,12 @@ For a later release, replace 0.2.0 and 0.2.1 by the version to test and the next
 ## Preparation
 
 - [ ] 0.1.x is uninstalled, and `%APPDATA%\PrintAgent` and `%LOCALAPPDATA%\PrintAgent` are gone.
-- [ ] `.\Build-Release.ps1` ends without an error. `Releases\` holds the setup, its `.sig` and `latest.json`.
+- [ ] `..\release.ps1` ends without an error. `..\releases\` holds the setup, its `.sig` and `latest.json`.
 - [ ] Keep the 0.2.0 setup for the update tests:
 
   ```powershell
   New-Item -ItemType Directory -Force $feed | Out-Null
-  Copy-Item Releases\PrintAgent-0.2.0-setup.exe $smoke
+  Copy-Item ..\releases\PrintAgent-0.2.0-setup.exe $smoke
   ```
 
 - [ ] `client\dist\index.html` (the demo page) is served over HTTPS, for example by a local vhost.
@@ -118,8 +118,8 @@ The temporary version is 0.2.1. **Do not commit it and do not publish the files*
 
   ```powershell
   (Get-Content -Raw Cargo.toml) -replace '(?m)^version = "0\.2\.0"', 'version = "0.2.1"' | Set-Content -NoNewline Cargo.toml
-  .\Build-Release.ps1
-  Copy-Item Releases\latest.json, Releases\PrintAgent-0.2.1-setup.exe $feed
+  ..\release.ps1
+  Copy-Item ..\releases\latest.json, ..\releases\PrintAgent-0.2.1-setup.exe $feed
   git restore Cargo.toml Cargo.lock
   git status --short
   ```
@@ -179,7 +179,7 @@ A damaged download:
 - [ ] Put the good file back:
 
   ```powershell
-  Copy-Item Releases\PrintAgent-0.2.1-setup.exe $feed
+  Copy-Item ..\releases\PrintAgent-0.2.1-setup.exe $feed
   ```
 
 A setup that cannot replace the files:
@@ -203,14 +203,14 @@ A setup that cannot replace the files:
   Reset-Agent
   Remove-Item Env:PRINTAGENT_UPDATE_FEED
   Remove-Item -Recurse $feed
-  .\Build-Release.ps1
+  ..\release.ps1
   ```
 
-- [ ] `Releases\` holds the 0.2.0 files only.
+- [ ] `..\releases\` holds the 0.2.0 files only.
 
 ## Silent setup
 
-- [ ] With the agent running, run `Start-Process Releases\PrintAgent-0.2.0-setup.exe -ArgumentList '/S'`. No window opens, and the icon goes away then comes back by itself.
+- [ ] With the agent running, run `Start-Process ..\releases\PrintAgent-0.2.0-setup.exe -ArgumentList '/S'`. No window opens, and the icon goes away then comes back by itself.
 - [ ] Quit the agent and run the same command: the agent stays closed.
 
 ## Uninstallation
