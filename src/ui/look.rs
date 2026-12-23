@@ -62,16 +62,10 @@ impl ButtonStyle for Button {
                 };
                 (background, None, fill.foreground)
             }
-            (fastframe_styles::Button::Standard, None) => {
-                let background = if held {
-                    theme.secondary.active
-                } else if hovered {
-                    theme.secondary.background
-                } else {
-                    theme.popover
-                };
-                (background, Some(edge), theme.foreground)
-            }
+            // Blue under the pointer, like the primary button.
+            (fastframe_styles::Button::Standard, None) if held => (theme.primary.active, None, theme.primary.foreground),
+            (fastframe_styles::Button::Standard, None) if hovered => (theme.primary.background, None, theme.primary.foreground),
+            (fastframe_styles::Button::Standard, None) => (theme.popover, Some(edge), theme.foreground),
             (style, tint) => {
                 let ink = tint.map_or(theme.foreground, |fill| fill.background);
                 let wash = if held {
@@ -105,7 +99,7 @@ impl ButtonStyle for Button {
     }
 
     fn cursor(&self) -> Option<CursorIcon> {
-        self.0.cursor()
+        Some(CursorIcon::PointingHand)
     }
 
     fn seamless_split(&self) -> bool {

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
-use egui::{Align, FontData, FontDefinitions, Layout, RichText, Stroke, Ui, UiBuilder, ViewportCommand, vec2};
+use egui::{Align, CursorIcon, FontData, FontDefinitions, Layout, RichText, Stroke, Ui, UiBuilder, ViewportCommand, vec2};
 use fastframe_fonts::{FontSetup, LocalFont, Weight};
 use fastframe_shell::{Held, Lease};
 use fastframe_ui::{
@@ -335,14 +335,14 @@ impl Panel {
         rows(ui, Some(strings::settings_general()), |ui| {
             SettingItem::new(strings::settings_autostart()).description(strings::settings_autostart_hint()).show(ui, |ui| {
                 let mut on = app.state.autostart.unwrap_or(false);
-                if ui.add(Toggle::without_label(&mut on).disabled(app.state.autostart.is_none())).changed() {
+                if toggle(ui, &mut on, app.state.autostart.is_some()) {
                     app.set_autostart(on);
                 }
             });
             ui.add(Separator::horizontal());
             SettingItem::new(strings::settings_auto_update()).description(strings::settings_auto_update_hint()).show(ui, |ui| {
                 let mut on = app.state.config.auto_update;
-                if ui.add(Toggle::without_label(&mut on)).changed() {
+                if toggle(ui, &mut on, true) {
                     app.set_auto_update(on);
                 }
             });
@@ -440,6 +440,16 @@ fn heading(ui: &mut Ui, title: &str, description: &str) {
     ui.add(Label::new(title).font(TextRole::Title));
     ui.add(Label::new(description).color(tokens(ui.ctx()).muted_foreground));
     ui.add_space(8.0);
+}
+
+/// A switch with the hand of the buttons. Returns whether it changed.
+fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool) -> bool {
+    let response = ui.add(Toggle::without_label(on).disabled(!enabled));
+    let changed = response.changed();
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand);
+    }
+    changed
 }
 
 fn empty(ui: &mut Ui, glyph: Icon, title: &str, description: &str) {
