@@ -69,10 +69,6 @@ This writes `target/release/PrintAgent.exe`. To print, it needs `assets/SumatraP
 
 This application is developed with the help of [Claude Code](https://claude.com/claude-code), an AI coding assistant. I decide what gets built and review the changes, and every feature is tested by hand by me before it is released.
 
-## Credits
-
-- Maintained by [DragonOfMercy](https://github.com/dragonofmercy)
-
 ## License
 
 This package is open-sourced software licensed under the [MIT](LICENSE) license.
