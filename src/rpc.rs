@@ -247,9 +247,9 @@ fn parse_text<T>(options: &Value, name: &str, parse: impl Fn(&str) -> Option<T>)
     parse(value).map(Some).ok_or_else(|| RpcError::invalid_params(format!("Invalid '{name}' value: {value}")))
 }
 
-/// A paper size or a bin, as the driver names it. A comma would start another print setting.
+/// A paper size or a bin, as the driver names it. A comma would start another print setting, and SumatraPDF reads a semicolon as a comma.
 fn is_name(value: &str) -> bool {
-    (1..=64).contains(&value.chars().count()) && !value.starts_with('-') && !value.contains(|c: char| c == ',' || c.is_control())
+    (1..=64).contains(&value.chars().count()) && !value.starts_with('-') && !value.contains(|c: char| matches!(c, ',' | ';') || c.is_control())
 }
 
 /// `1-3,5`, with pages from 1 to 99999.
@@ -584,7 +584,7 @@ mod tests {
             names.push(name.to_owned());
         }
         // What drivers really use: no-break space, accents, degree and multiplication signs, slash, quote.
-        for name in ["Bac\u{a0}1", "Bac sup\u{e9}rieur", "N\u{b0} 10", "A4 210 \u{d7} 297 mm", "6 3/4\"", "A4=foo", "Tray;1", &"\u{e9}".repeat(64)] {
+        for name in ["Bac\u{a0}1", "Bac sup\u{e9}rieur", "N\u{b0} 10", "A4 210 \u{d7} 297 mm", "6 3/4\"", "A4=foo", &"\u{e9}".repeat(64)] {
             names.push(name.to_owned());
         }
         for name in &names {
@@ -627,7 +627,7 @@ mod tests {
             }
         }
         for name in ["paperSize", "bin"] {
-            for value in ["-", ",", "Tray\u{a0}1,2x", "A4\t", "A4\0", "A4\u{7f}", "A4\u{85}", &"\u{e9}".repeat(65)] {
+            for value in ["-", ",", "Tray;1", "1;output=C:\\a.pdf", "A4;500x", "Tray\u{a0}1,2x", "A4\t", "A4\0", "A4\u{7f}", "A4\u{85}", &"\u{e9}".repeat(65)] {
                 assert_eq!(f.print(json!({ name: value })), error(-32602, format!("Invalid '{name}' value: {value}")));
             }
         }

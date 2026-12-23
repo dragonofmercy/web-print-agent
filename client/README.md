@@ -46,7 +46,7 @@ All of them are optional.
 | `pages`       | Pages and ranges, for example `1-3,5`. |
 | `scale`       | `fit`, `shrink`, `noscale` (real size, for labels). |
 
-A `paperSize` or `bin` of more than 64 characters, with a comma or a control character, or that starts with `-`, is refused.
+A `paperSize` or `bin` of more than 64 characters, with a comma, a semicolon or a control character, or that starts with `-`, is refused.
 
 `duplex`, `bin`, `pages`, `scale` and `PrinterInfo.bins` need agent 0.2.0 or later. An older agent ignores the four options, so check `agentVersion`, which `connect()` returns, when they matter. An invalid value is refused with code -32602.
 
