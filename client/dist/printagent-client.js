@@ -19,13 +19,17 @@ var PrintAgent = class {
     return this.start(await this.openSocket());
   }
   async start(ws) {
+    if (this.ws) {
+      this.ws.onmessage = null;
+      this.ws.close();
+      this.rejectPending();
+    }
     this.ws = ws;
     ws.onmessage = (ev) => this.handleMessage(ev.data);
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
-      for (const request of this.pending.values()) request.reject(new Error("Connection to PrintAgent closed"));
-      this.pending.clear();
+      this.rejectPending();
       this.emit("close", null);
       this.scheduleReconnect();
     };
@@ -35,6 +39,10 @@ var PrintAgent = class {
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
     this.emit("open", result);
     return result;
+  }
+  rejectPending() {
+    for (const request of this.pending.values()) request.reject(new Error("Connection to PrintAgent closed"));
+    this.pending.clear();
   }
   async getLocalPrinters() {
     return this.request("getLocalPrinters", {});

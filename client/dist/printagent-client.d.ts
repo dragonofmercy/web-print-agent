@@ -57,6 +57,7 @@ export declare class PrintAgent {
     constructor(options?: PrintAgentOptions);
     connect(): Promise<AgentHelloResult>;
     private start;
+    private rejectPending;
     getLocalPrinters(): Promise<PrinterInfo[]>;
     print(req: PrintRequest): Promise<{
         jobId: string;

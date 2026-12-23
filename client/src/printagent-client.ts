@@ -80,14 +80,19 @@ export class PrintAgent {
   }
 
   private async start(ws: WebSocket): Promise<AgentHelloResult> {
+    if (this.ws) {
+      // connect() called while connected: the old socket would keep its place in the agent and send every event twice.
+      this.ws.onmessage = null;
+      this.ws.close();
+      this.rejectPending();
+    }
     this.ws = ws;
     ws.onmessage = (ev) => this.handleMessage(ev.data);
     ws.onclose = () => {
       // Replaced by a newer connection.
       if (this.ws !== ws) return;
       this.ws = null;
-      for (const request of this.pending.values()) request.reject(new Error('Connection to PrintAgent closed'));
-      this.pending.clear();
+      this.rejectPending();
       this.emit('close', null);
       this.scheduleReconnect();
     };
@@ -96,6 +101,11 @@ export class PrintAgent {
     this.reconnectDelay = this.opts.reconnectInitialDelayMs;
     this.emit('open', result);
     return result;
+  }
+
+  private rejectPending(): void {
+    for (const request of this.pending.values()) request.reject(new Error('Connection to PrintAgent closed'));
+    this.pending.clear();
   }
 
   async getLocalPrinters(): Promise<PrinterInfo[]> {
