@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{env, thread};
 
-use ureq::tls::TlsConfig;
+use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::config::ConfigStore;
 use crate::{feed, install, paths, server};
@@ -66,10 +66,11 @@ fn setup_reader(body: ureq::Body) -> ureq::BodyReader<'static> {
     body.into_with_config().limit(MAX_SETUP_BYTES).reader()
 }
 
+/// The proxy and the root certificates are the ones of Windows, as in a browser: a company network may need both.
 /// ureq has no timeout by default; a per-read limit ends a stalled download without capping a slow but progressing one.
 fn web_agent() -> ureq::Agent {
     let ten = Some(Duration::from_secs(10));
-    let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(server::crypto()).build();
+    let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(server::crypto()).root_certs(RootCerts::PlatformVerifier).build();
     ureq::Agent::config_builder()
         .https_only(true)
         .tls_config(tls)
