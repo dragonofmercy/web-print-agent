@@ -116,9 +116,9 @@ pub fn delete_tree(root: &Path) -> bool {
     if kind.is_dir() || kind.is_symlink_dir() { fs::remove_dir(root) } else { fs::remove_file(root) }.is_ok()
 }
 
-/// Deletes the `printagent-*.pdf` files older than 24 hours that a crash left in `temp`.
-pub fn clean_orphan_pdfs(temp: &Path) {
-    let limit = SystemTime::now() - Duration::from_secs(24 * 3600);
+/// Deletes the `printagent-*.pdf` files older than `age` that the agent left in `temp`.
+pub fn clean_orphan_pdfs(temp: &Path, age: Duration) {
+    let limit = SystemTime::now() - age;
     for entry in fs::read_dir(temp).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -217,7 +217,7 @@ mod tests {
             let file = fs::File::create(dir.path().join(name)).unwrap();
             file.set_modified(now - Duration::from_secs(hours * 3600)).unwrap();
         }
-        clean_orphan_pdfs(dir.path());
+        clean_orphan_pdfs(dir.path(), Duration::from_secs(24 * 3600));
         let mut left: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["other.pdf", "printagent-y.pdf", "printagent-z.txt"]);

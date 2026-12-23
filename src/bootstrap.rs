@@ -71,6 +71,7 @@ pub fn main() -> i32 {
             let _ = tracing_subscriber::fmt().with_writer(io::stderr).log_internal_errors(false).try_init();
             install::remove_registrations();
             install::unregister(&Paths::app(), &cert::untrust);
+            paths::clean_orphan_pdfs(&env::temp_dir(), Duration::ZERO);
             0
         }
         Command::Run { hidden } => i32::from(!run(hidden)),
@@ -216,7 +217,7 @@ fn start(handle: &UiHandle) -> Result<Option<Agent>, String> {
         return Ok(None);
     }
     // A full TEMP folder takes long to list.
-    thread::spawn(|| paths::clean_orphan_pdfs(&env::temp_dir()));
+    thread::spawn(|| paths::clean_orphan_pdfs(&env::temp_dir(), Duration::from_secs(24 * 3600)));
     let cert = cert::ensure(&paths)?;
     let tray = app::tray(handle);
     store.on_save({
@@ -289,6 +290,7 @@ impl Agent {
             }
             if start.elapsed() >= PRINT_END_LIMIT {
                 tracing::warn!("Some prints did not end in time");
+                jobs.discard();
                 break;
             }
         }
@@ -323,8 +325,8 @@ fn log_to_file(paths: &Paths, level: &str) {
 /// The names the .NET agent accepted, so an existing `appsettings.json` keeps its meaning.
 fn log_level(name: &str) -> LevelFilter {
     match name.to_ascii_lowercase().as_str() {
-        "verbose" => LevelFilter::TRACE,
-        "debug" => LevelFilter::DEBUG,
+        // Never TRACE: the WebSocket library would log the documents.
+        "verbose" | "debug" => LevelFilter::DEBUG,
         "warning" => LevelFilter::WARN,
         "error" | "fatal" => LevelFilter::ERROR,
         _ => LevelFilter::INFO,
@@ -385,7 +387,7 @@ mod tests {
     #[test]
     fn log_levels() {
         for (name, level) in [
-            ("Verbose", LevelFilter::TRACE),
+            ("Verbose", LevelFilter::DEBUG),
             ("debug", LevelFilter::DEBUG),
             ("Information", LevelFilter::INFO),
             ("Warning", LevelFilter::WARN),

@@ -95,7 +95,7 @@ impl Jobs {
         }
 
         let id = Uuid::new_v4();
-        let path = self.temp.join(format!("printagent-{}.pdf", id.simple()));
+        let path = self.pdf_path(&id);
         if let Err(e) = fs::write(&path, pdf) {
             tracing::error!("Could not write {}: {e}", path.display());
             let _ = fs::remove_file(&path);
@@ -157,6 +157,17 @@ impl Jobs {
             record
         };
         self.publish(&record, &job.conn);
+    }
+
+    fn pdf_path(&self, id: &Uuid) -> PathBuf {
+        self.temp.join(format!("printagent-{}.pdf", id.simple()))
+    }
+
+    /// Deletes the PDFs of the jobs that did not end, for a process about to exit.
+    pub fn discard(&self) {
+        for record in self.records().iter().filter(|r| r.status.is_active()) {
+            let _ = fs::remove_file(self.pdf_path(&record.id));
+        }
     }
 
     /// Called without the lock: `changed` may read the jobs.
@@ -386,6 +397,24 @@ mod tests {
         }
         returned.recv_timeout(DEADLINE).unwrap();
         third.join().unwrap().unwrap();
+        wait("the queue drains", || !jobs.has_active());
+    }
+
+    #[test]
+    fn discard_deletes_the_pdfs_of_the_jobs_that_did_not_end() {
+        let temp = tempfile::tempdir().unwrap();
+        let (open, run) = gated();
+        let jobs = jobs(temp.path(), 5, 100, run);
+        let (conn, _events) = connect();
+        for _ in 0..3 {
+            submit(&jobs, &conn).unwrap();
+        }
+        assert!(!is_empty(temp.path()));
+        jobs.discard();
+        assert!(is_empty(temp.path()));
+        for _ in 0..3 {
+            open.send(()).unwrap();
+        }
         wait("the queue drains", || !jobs.has_active());
     }
 
