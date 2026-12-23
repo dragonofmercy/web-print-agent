@@ -4,19 +4,23 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
-use egui::{Align, FontData, FontDefinitions, Layout, RichText, Ui, UiBuilder, ViewportCommand, vec2};
+use egui::{Align, FontData, FontDefinitions, Layout, RichText, Stroke, Ui, UiBuilder, ViewportCommand, vec2};
 use fastframe_fonts::{FontSetup, LocalFont, Weight};
 use fastframe_shell::{Held, Lease};
-use fastframe_ui::{AlertDialog, AlertDialogAction, Button, Column, Dialog, Empty, GroupBox, Label, Scrollable, Separator, SettingItem, Sidebar, SidebarCollapsible, SidebarHeader, SidebarMenuItem, Table, Tag, TextRole, Toggle, tokens};
+use fastframe_ui::{
+    AlertDialog, AlertDialogAction, Button, Column, Dialog, Empty, GroupBox, Label, Scrollable, Separator, SettingItem, Sidebar, SidebarCollapsible, SidebarHeader, SidebarMenuItem, Table, TableCell, TableDelegate, Tag, TextRole, Toggle, tokens,
+};
+use windows::Win32::Foundation::SYSTEMTIME;
 
 use super::app::App;
 use super::state::{Page, UpdateState};
 use super::{look, time};
 use crate::install::APP_ID;
-use crate::jobs::JobStatus;
+use crate::jobs::{JobRecord, JobStatus};
 use crate::strings;
 
 const MARGIN: f32 = 24.0;
+const EMPTY_ICON: f32 = 48.0;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fastframe_icons::icons! {
@@ -57,7 +61,8 @@ impl Panel {
         app.state.window_changed(true, true);
         app.refresh();
 
-        // Follows the light or dark theme of Windows.
+        // Light only, title bar included, whatever the theme of Windows.
+        ctx.set_theme(egui::Theme::Light);
         fastframe_ui::set_look(ctx, look::look().egui_visuals(true));
         ctx.set_fonts(fonts().clone());
         let rendering = fastframe_text::detect();
@@ -147,6 +152,9 @@ impl eframe::App for Panel {
                 page.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 self.page(&mut page);
             });
+            // Last, over the sidebar: it parts the title bar from the panel.
+            let rect = ui.max_rect();
+            ui.painter().hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, theme.border));
         });
         self.dialogs(ui.ctx());
     }
@@ -239,26 +247,15 @@ impl Panel {
             Column::new("result", strings::prints_result()).min_width(140.0).fill(),
         ];
         let height = ui.available_height().max(120.0);
-        let theme = tokens(ui.ctx());
-        let now = time::local(SystemTime::now());
         let app = &mut *self.app;
-        let prints = &app.state.prints;
         let table = Table::new(&mut app.table, &columns).max_height(height).row_selectable(false).accessibility_label(strings::prints_title());
-        table.show_cells(ui, prints.len(), |ui, cell| {
-            let print = &prints[cell.row];
-            match cell.key {
-                "time" => cell.label(ui, RichText::new(time::label(&time::local(print.time), &now)).color(theme.muted_foreground)),
-                "site" if print.origin == APP_ID => cell.label(ui, strings::printer_test_page()),
-                "site" => cell.label(ui, print.origin.strip_prefix("https://").unwrap_or(&print.origin)),
-                "printer" => cell.label(ui, &print.printer),
-                _ if print.status == JobStatus::Failed => {
-                    cell.gap(ui, 6.0);
-                    ui.add(Icon::Failed.image(theme.danger.background, 14.0));
-                    cell.label(ui, RichText::new(print.error.as_deref().unwrap_or_default()).color(theme.danger.background))
-                }
-                _ => cell.label(ui, RichText::new(strings::job_status(print.status)).color(theme.muted_foreground)),
-            };
-        });
+        table.show(
+            ui,
+            &mut Prints {
+                prints: &app.state.prints,
+                now: time::local(SystemTime::now()),
+            },
+        );
     }
 
     fn printers(&mut self, ui: &mut Ui) {
@@ -400,6 +397,42 @@ impl Panel {
             .show(ctx, &mut self.about_open, |ui| {
                 ui.add(Label::new(strings::about_text()));
             });
+    }
+}
+
+struct Prints<'a> {
+    prints: &'a [JobRecord],
+    now: SYSTEMTIME,
+}
+
+impl TableDelegate for Prints<'_> {
+    fn row_count(&self) -> usize {
+        self.prints.len()
+    }
+
+    fn cell(&mut self, ui: &mut Ui, cell: &TableCell<'_>) {
+        let theme = tokens(ui.ctx());
+        let print = &self.prints[cell.row];
+        match cell.key {
+            "time" => cell.label(ui, RichText::new(time::label(&time::local(print.time), &self.now)).color(theme.muted_foreground)),
+            "site" if print.origin == APP_ID => cell.label(ui, strings::printer_test_page()),
+            "site" => cell.label(ui, print.origin.strip_prefix("https://").unwrap_or(&print.origin)),
+            "printer" => cell.label(ui, &print.printer),
+            _ if print.status == JobStatus::Failed => {
+                cell.gap(ui, 6.0);
+                ui.add(Icon::Failed.image(theme.danger.background, 14.0));
+                cell.label(ui, RichText::new(print.error.as_deref().unwrap_or_default()).color(theme.danger.background))
+            }
+            _ => cell.label(ui, RichText::new(strings::job_status(print.status)).color(theme.muted_foreground)),
+        };
+    }
+
+    /// The table's own inbox is translucent, so its strokes show where they cross.
+    fn empty_state(&mut self, ui: &mut Ui) -> bool {
+        let theme = tokens(ui.ctx());
+        ui.add_space(((ui.available_height() - EMPTY_ICON) / 2.0).max(0.0));
+        ui.add(fastframe_ui::Icon::Inbox.size(EMPTY_ICON).color(theme.background.lerp_to_gamma(theme.muted_foreground, 0.6)));
+        true
     }
 }
 

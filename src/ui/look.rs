@@ -1,19 +1,21 @@
-//! fastframe's look with corners of 6 points at most.
+//! fastframe's look in blue, light only, flat, with corners of 6 points at most.
 //!
 //! `Rounded::Medium` is no way out of its pill buttons: it is the default, and the look
 //! draws a pill precisely when the corners asked for equal `shape.radius`. So the styles
 //! that ignore the radius are replaced, which also reaches the buttons fastframe draws
 //! itself (dialog footers and close buttons).
 
-use egui::{Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Ui};
+use egui::{Color32, Context, CursorIcon, FontId, Frame, Ui};
 use fastframe_ui::metrics::Corner;
-use fastframe_ui::{ButtonConfiguration, ButtonStyle, ControlSizes, Look, MenuItemConfiguration, MenuStyle, Size, TagConfiguration, TagStyle, Tint, Tokens, button_styles, fastframe_styles, menu_styles, picker_styles, tag_styles, tokens};
+use fastframe_ui::{ButtonConfiguration, ButtonStyle, ControlSizes, Elevation, Look, MenuItemConfiguration, MenuStyle, Size, TagConfiguration, TagStyle, Theme, Tint, Tokens, button_styles, fastframe_styles, menu_styles, picker_styles, tag_styles, tokens};
 
 const RADIUS: f32 = 6.0;
 
 pub fn look() -> Look {
     Look::fastframe()
+        .with_theme(Theme::blue())
         .with_shape(|shape| {
+            shape.elevation = Elevation::NONE;
             shape.radius = RADIUS;
             shape.radius_lg = RADIUS;
             // The metrics the look fixes in points: rows at 8, tooltips at 8, dialogs at 16.
@@ -47,7 +49,7 @@ impl ButtonStyle for Button {
         let held = state.selected || (live && state.pressed);
         let hovered = live && state.hovered;
         let tint = button.tint.filter(|tint| *tint != Tint::Secondary).map(|tint| tint.fill(theme));
-        let edge = theme.foreground.gamma_multiply(if theme.dark { 0.12 } else { 0.14 });
+        let edge = theme.foreground.gamma_multiply(0.14);
 
         let (fill, border, ink) = match (self.0, tint) {
             (fastframe_styles::Button::Standard, Some(fill)) => {
@@ -61,11 +63,12 @@ impl ButtonStyle for Button {
                 (background, None, fill.foreground)
             }
             (fastframe_styles::Button::Standard, None) => {
-                let background = match (held, hovered, theme.dark) {
-                    (true, _, _) => theme.secondary.active,
-                    (_, true, true) => theme.secondary.hover,
-                    (_, true, false) | (_, false, true) => theme.secondary.background,
-                    (_, false, false) => theme.popover,
+                let background = if held {
+                    theme.secondary.active
+                } else if hovered {
+                    theme.secondary.background
+                } else {
+                    theme.popover
                 };
                 (background, Some(edge), theme.foreground)
             }
@@ -88,11 +91,6 @@ impl ButtonStyle for Button {
             (true, true) => 0.7,
             (true, false) => 1.0,
         };
-        // Raised while it can be pressed and stands alone, sunk while held.
-        let corners = CornerRadius::from(radius);
-        if self.0 == fastframe_styles::Button::Standard && live && !held && button.corners(radius) == corners {
-            button.painter().add(theme.shadows().raised.as_shape(button.rect, corners));
-        }
         button.paint_frame(radius, fill.gamma_multiply(fade), border.map(|color| color.gamma_multiply(fade)));
         button.paint_focus_ring(theme, radius);
         button.paint_content(ui, ink.gamma_multiply(fade), false);

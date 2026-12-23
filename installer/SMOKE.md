@@ -42,7 +42,7 @@ For a later release, replace 0.2.0 and 0.2.1 by the version to test and the next
 - [ ] A click on the tray icon opens the panel. Closing it leaves the icon.
 - [ ] With the panel closed, then minimized, a launch from the Start menu brings the panel to the front. Task Manager shows one `PrintAgent.exe`.
 - [ ] The four pages show the right content: address and version, printers, authorized sites, settings. **About** in the settings shows the version, and the copyright line of `LICENSE` under it.
-- [ ] Change the light or dark theme of Windows with the panel open: the panel follows.
+- [ ] Set Windows to its dark theme with the panel open, then open it again: the panel and its title bar stay light.
 - [ ] The tray menu has Open, Check for updates, Open logs and Quit, and each one works.
 - [ ] Two monitors with different scales (for example 100% and 150%): move the panel from one to the other. Text and icons stay sharp and the layout stays right. Close it and open it again on each monitor.
 - [ ] Remote Desktop: connect to this computer and open the panel. If it cannot be displayed, a Windows message says so and the agent still prints. Disconnect, then open the panel on the computer itself.
