@@ -2,7 +2,7 @@
 
 [![License](https://badgen.net/github/license/dragonofmercy/web-print-agent)](https://github.com/dragonofmercy/web-print-agent/blob/main/LICENSE)
 [![Latest release](https://badgen.net/github/release/dragonofmercy/web-print-agent/stable?icon=github)](https://github.com/dragonofmercy/web-print-agent/releases/latest)
-[![Rust](https://img.shields.io/badge/Rust-2024%20edition-b7410e?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/Rust-stable-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078d4?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
 [![Stars](https://badgen.net/github/stars/dragonofmercy/web-print-agent?icon=github)](https://github.com/dragonofmercy/web-print-agent/stargazers)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Donate-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/dragonofmercy)
