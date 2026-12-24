@@ -13,6 +13,7 @@ use fastframe_tray::Tray;
 use serde_json::json;
 use tracing::level_filters::LevelFilter;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
+use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
 use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::core::Owned;
@@ -312,12 +313,13 @@ fn jobs(options: &Options, handle: &UiHandle) -> Arc<Jobs> {
     Jobs::new(Arc::new(engine), env::temp_dir(), options.max_jobs_per_connection, options.max_queued_jobs, Box::new(changed))
 }
 
-/// One file per day, 14 kept. The agent also works without a log.
+/// One file per day, 14 kept, and the console in a debug build. The agent also works without a log.
 fn log_to_file(paths: &Paths, level: &str) {
     let file = RollingFileAppender::builder().rotation(Rotation::DAILY).filename_prefix("printagent").filename_suffix("log").max_log_files(14).build(paths.logs());
     if let Ok(file) = file {
-        let _ = tracing_subscriber::fmt().with_max_level(log_level(level)).with_writer(file).log_internal_errors(false).try_init();
-        // There is no console to read a panic on.
+        let writer = if cfg!(debug_assertions) { BoxMakeWriter::new(file.and(io::stderr)) } else { BoxMakeWriter::new(file) };
+        let _ = tracing_subscriber::fmt().with_max_level(log_level(level)).with_writer(writer).log_internal_errors(false).try_init();
+        // A release build has no console to read a panic on.
         panic::set_hook(Box::new(|info| tracing::error!("{info}")));
     }
 }
