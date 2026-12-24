@@ -8,7 +8,7 @@ How to build Web Print Agent from source, test it and prepare a release. The [wi
 |---------------------|----------|
 | `src/`              | The agent: a library (`printagent_core`) and a thin binary. The panel, the tray icon and the dialogs are in `src/ui/`. |
 | `assets/`           | Icons, SumatraPDF and its notice, test page. |
-| `installer/`        | NSIS setup script, and [SMOKE.md](installer/SMOKE.md), the manual test checklist. |
+| `installer/`        | NSIS setup script. |
 | `client/`           | TypeScript client (no npm publish, copy the files) and its demo page. |
 
 ## Build
@@ -78,4 +78,4 @@ The agent makes the same check before it installs an update. The signed comment 
 
 ## Test an update without GitHub
 
-Set the environment variable `PRINTAGENT_UPDATE_FEED` to a folder that holds `latest.json` and the setup. The signature is checked as usual. [SMOKE.md](installer/SMOKE.md) has the steps.
+Set the environment variable `PRINTAGENT_UPDATE_FEED` to a folder that holds `latest.json` and the setup. Start the installed agent from a window that has this variable. The version in the folder must be newer than the installed one, and the signature is checked as usual.
