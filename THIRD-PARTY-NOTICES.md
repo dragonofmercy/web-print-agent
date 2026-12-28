@@ -31,9 +31,15 @@ Three fonts come with egui:
 - Ubuntu Light, Ubuntu Font Licence 1.0. Copyright 2011 Canonical Ltd.
 - egui-icons, five glyphs of emoji-icon-font, <https://github.com/jslegers/emoji-icon-font>, MIT license. Copyright (c) 2014 John Slegers.
 
+## egui-cleartype 0.38
+
+<https://github.com/dragonofmercy/egui-cleartype>, MIT license.
+
+Copyright (c) 2026 DragonOfMercy
+
 ## Windows Terminal
 
-<https://github.com/microsoft/terminal>, MIT license. The contrast and gamma correction of the panel's ClearType text, in `src/ui/cleartype.rs`, comes from its text renderer.
+<https://github.com/microsoft/terminal>, MIT license. The contrast and gamma correction of the panel's ClearType text, in `egui-cleartype`, comes from its text renderer.
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 

@@ -1043,6 +1043,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui-cleartype"
+version = "0.38.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24f536db396aff84acaea85db5b9eff606d4a6c31c582ab0a7f1c947b2b6cf57"
+dependencies = [
+ "egui",
+ "egui_glow",
+ "windows",
+]
+
+[[package]]
 name = "egui-wgpu"
 version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3228,6 +3239,7 @@ dependencies = [
  "base64 0.22.1",
  "eframe",
  "egui",
+ "egui-cleartype",
  "egui_extras",
  "fastframe-autostart",
  "fastframe-fonts",
@@ -3605,7 +3617,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

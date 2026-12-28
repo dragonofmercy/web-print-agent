@@ -15,7 +15,7 @@ use windows::Win32::Foundation::SYSTEMTIME;
 
 use super::app::App;
 use super::state::{Page, UpdateState};
-use super::{cleartype, look, time};
+use super::{look, time};
 use crate::install::APP_ID;
 use crate::jobs::{JobRecord, JobStatus};
 use crate::printers::PrinterStatus;
@@ -73,7 +73,7 @@ impl Panel {
         let rendering = text_rendering();
         ctx.all_styles_mut(|style| rendering.apply_to_visuals(&mut style.visuals));
         egui_extras::install_image_loaders(ctx);
-        cleartype::install(ctx, cc.gl.as_ref(), fonts());
+        cleartype(cc);
         fastframe_icons::install::<Icon>(ctx);
         Self {
             app,
@@ -86,8 +86,21 @@ impl Panel {
     }
 }
 
-/// For the text `cleartype` leaves to egui. Full hinting for sharp stems at 100% scale. Glyphs start on whole pixels, or a
-/// fractional start would blur the stems again; `cleartype` relies on it too.
+/// Without it, the text is egui's own.
+fn cleartype(cc: &eframe::CreationContext<'_>) {
+    if std::env::var_os("PRINTAGENT_CLEARTYPE").is_some_and(|value| value == "0") {
+        tracing::info!("ClearType is off (PRINTAGENT_CLEARTYPE)");
+        return;
+    }
+    let Some(gl) = &cc.gl else { return };
+    match egui_cleartype::install(&cc.egui_ctx, gl) {
+        Ok(()) => tracing::info!("ClearType is on"),
+        Err(e) => tracing::warn!("No ClearType: {e}"),
+    }
+}
+
+/// For the text `egui-cleartype` leaves to egui. Full hinting for sharp stems at 100% scale. Glyphs start on whole pixels, or a
+/// fractional start would blur the stems again.
 fn text_rendering() -> TextRendering {
     TextRendering {
         hinting: Hinting::Full,
