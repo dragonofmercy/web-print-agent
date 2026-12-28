@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use egui::{Align, CursorIcon, FontData, FontDefinitions, Layout, RichText, Stroke, Ui, UiBuilder, ViewportCommand, vec2};
 use fastframe_fonts::{FontSetup, LocalFont, Weight};
 use fastframe_shell::{Held, Lease};
+use fastframe_text::{Hinting, TextRendering};
 use fastframe_ui::{
     AlertDialog, AlertDialogAction, Button, Column, Dialog, Empty, GroupBox, Label, Link, Scrollable, Separator, SettingItem, Sidebar, SidebarCollapsible, SidebarHeader, SidebarMenuItem, Table, TableCell, TableDelegate, Tag, TextRole, Toggle, tokens,
 };
@@ -69,7 +70,7 @@ impl Panel {
         ctx.set_theme(egui::Theme::Light);
         fastframe_ui::set_look(ctx, look::look().egui_visuals(true));
         ctx.set_fonts(fonts().clone());
-        let rendering = fastframe_text::detect();
+        let rendering = text_rendering();
         ctx.all_styles_mut(|style| rendering.apply_to_visuals(&mut style.visuals));
         egui_extras::install_image_loaders(ctx);
         fastframe_icons::install::<Icon>(ctx);
@@ -84,6 +85,15 @@ impl Panel {
     }
 }
 
+/// Full hinting for sharp stems at 100% scale. Glyphs start on whole pixels, or a fractional start would blur the stems again.
+fn text_rendering() -> TextRendering {
+    TextRendering {
+        hinting: Hinting::Full,
+        subpixel_positioning: false,
+        ..fastframe_text::detect()
+    }
+}
+
 /// Segoe UI from the Windows fonts folder at its real weights, read once per process, ahead of egui's own text, symbol and
 /// emoji fonts.
 pub fn fonts() -> &'static FontDefinitions {
@@ -91,7 +101,7 @@ pub fn fonts() -> &'static FontDefinitions {
     FONTS.get_or_init(|| {
         // Without the static files: whatever interface face fastframe finds, else egui's own.
         let mut fonts = segoe_ui().unwrap_or_else(|| FontSetup::default().system_fallbacks(false).definitions());
-        fastframe_text::detect().apply_to(&mut fonts);
+        text_rendering().apply_to(&mut fonts);
         fonts
     })
 }
