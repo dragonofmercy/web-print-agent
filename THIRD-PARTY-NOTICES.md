@@ -31,6 +31,12 @@ Three fonts come with egui:
 - Ubuntu Light, Ubuntu Font Licence 1.0. Copyright 2011 Canonical Ltd.
 - egui-icons, five glyphs of emoji-icon-font, <https://github.com/jslegers/emoji-icon-font>, MIT license. Copyright (c) 2014 John Slegers.
 
+## Windows Terminal
+
+<https://github.com/microsoft/terminal>, MIT license. The contrast and gamma correction of the panel's ClearType text, in `src/ui/cleartype.rs`, comes from its text renderer.
+
+Copyright (c) Microsoft Corporation. All rights reserved.
+
 ## Lucide icons
 
 <https://lucide.dev>, ISC license, and MIT license for the icons derived from Feather. They come with FastFrame, except `activity.svg`, `globe.svg` and `printer.svg` in `assets/icons/`, which are the Lucide icons on one line and in white.
@@ -47,7 +53,7 @@ The printer of Noto Emoji, <https://github.com/googlefonts/noto-emoji>, by Googl
 
 ### MIT license
 
-For FastFrame, shadcn/ui, egui, eframe, Hack, emoji-icon-font and the Feather icons, each with its copyright line above.
+For FastFrame, shadcn/ui, egui, eframe, Hack, emoji-icon-font, Windows Terminal and the Feather icons, each with its copyright line above.
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy

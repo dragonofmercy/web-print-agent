@@ -15,7 +15,7 @@ use windows::Win32::Foundation::SYSTEMTIME;
 
 use super::app::App;
 use super::state::{Page, UpdateState};
-use super::{look, time};
+use super::{cleartype, look, time};
 use crate::install::APP_ID;
 use crate::jobs::{JobRecord, JobStatus};
 use crate::printers::PrinterStatus;
@@ -73,6 +73,7 @@ impl Panel {
         let rendering = text_rendering();
         ctx.all_styles_mut(|style| rendering.apply_to_visuals(&mut style.visuals));
         egui_extras::install_image_loaders(ctx);
+        cleartype::install(ctx, cc.gl.as_ref(), fonts());
         fastframe_icons::install::<Icon>(ctx);
         Self {
             app,
@@ -85,7 +86,8 @@ impl Panel {
     }
 }
 
-/// Full hinting for sharp stems at 100% scale. Glyphs start on whole pixels, or a fractional start would blur the stems again.
+/// For the text `cleartype` leaves to egui. Full hinting for sharp stems at 100% scale. Glyphs start on whole pixels, or a
+/// fractional start would blur the stems again; `cleartype` relies on it too.
 fn text_rendering() -> TextRendering {
     TextRendering {
         hinting: Hinting::Full,
