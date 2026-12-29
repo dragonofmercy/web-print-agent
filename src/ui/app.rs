@@ -194,10 +194,9 @@ fn open_window(lease: Lease<App>) {
         // The default looks for a dxcompiler.dll on the PATH first.
         setup.instance_descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
         // By default wgpu reserves large blocks of memory, for speed the panel does not need.
-        let descriptor = setup.device_descriptor.clone();
-        setup.device_descriptor = Arc::new(move |adapter| wgpu::DeviceDescriptor {
+        setup.device_descriptor = Arc::new(|_| wgpu::DeviceDescriptor {
             memory_hints: wgpu::MemoryHints::MemoryUsage,
-            ..descriptor(adapter)
+            ..Default::default()
         });
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| eframe::run_native(APP_ID, options, Box::new(move |cc| Ok(Box::new(Panel::new(cc, lease)))))));
