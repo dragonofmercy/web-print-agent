@@ -183,7 +183,7 @@ fn open_window(lease: Lease<App>) {
     });
     let options = NativeOptions {
         viewport: geometry.apply(viewport),
-        renderer: Renderer::Glow,
+        renderer: Renderer::Wgpu,
         centered: geometry.position.is_none(),
         ..Default::default()
     };

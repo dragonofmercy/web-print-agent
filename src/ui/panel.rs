@@ -92,8 +92,8 @@ fn cleartype(cc: &eframe::CreationContext<'_>) {
         tracing::info!("ClearType is off (PRINTAGENT_CLEARTYPE)");
         return;
     }
-    let Some(gl) = &cc.gl else { return };
-    match egui_cleartype::install(&cc.egui_ctx, gl) {
+    let Some(state) = &cc.wgpu_render_state else { return };
+    match egui_cleartype::install_wgpu(&cc.egui_ctx, state, Default::default()) {
         Ok(()) => tracing::info!("ClearType is on"),
         Err(e) => tracing::warn!("No ClearType: {e}"),
     }
