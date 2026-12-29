@@ -12,7 +12,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::{NativeOptions, Renderer};
+use eframe::egui_wgpu::WgpuSetup;
+use eframe::{NativeOptions, Renderer, wgpu};
 use egui::{IconData, ViewportBuilder};
 use fastframe_autostart::Start;
 use fastframe_notifications as toast;
@@ -181,12 +182,18 @@ fn open_window(lease: Lease<App>) {
         width: 64,
         height: 64,
     });
-    let options = NativeOptions {
+    let mut options = NativeOptions {
         viewport: geometry.apply(viewport),
         renderer: Renderer::Wgpu,
         centered: geometry.position.is_none(),
         ..Default::default()
     };
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        // Vulkan loads the overlays other programs register. Windows always has Direct3D 12, in software if need be.
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
+        // The default looks for a dxcompiler.dll on the PATH first.
+        setup.instance_descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    }
     let outcome = catch_unwind(AssertUnwindSafe(|| eframe::run_native(APP_ID, options, Box::new(move |cc| Ok(Box::new(Panel::new(cc, lease)))))));
     let details = match outcome {
         Ok(Ok(())) => return,
