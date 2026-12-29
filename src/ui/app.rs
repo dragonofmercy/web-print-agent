@@ -191,6 +191,8 @@ fn open_window(lease: Lease<App>) {
     if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
         // Vulkan loads the overlays other programs register. Windows always has Direct3D 12, in software if need be.
         setup.instance_descriptor.backends = wgpu::Backends::DX12;
+        // The default would wake the discrete GPU of a laptop for a small panel.
+        setup.power_preference = wgpu::PowerPreference::LowPower;
         // The default looks for a dxcompiler.dll on the PATH first.
         setup.instance_descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
         // By default wgpu reserves large blocks of memory, for speed the panel does not need.
